@@ -1,0 +1,283 @@
+/* ============================================================================
+   HeatSafe — design system
+   Cool clinical teal brand on slate neutrals; warm hues are reserved for
+   risk/threshold semantics only. Light & dark, every text/surface pair
+   validated ≥ 4.5:1 (marks ≥ 3:1) — see scripts in the design log.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces & ink (light) — cool slate neutrals */
+  --surface-0: #f5f7fa;   /* page */
+  --surface-1: #ffffff;   /* card / chart surface */
+  --surface-2: #edf1f6;   /* insets */
+  --border:    #e3e8f0;
+  --border-strong: #cfd7e3;
+  --ink-1: #0c1220;       /* primary text */
+  --ink-2: #43506a;       /* secondary */
+  --ink-3: #5d6a85;       /* muted */
+
+  /* Brand — deep clinical teal (the "keep cool" pole; heat hues mean risk) */
+  --accent:      #0d9488;
+  --accent-weak: #d2efeb;                 /* focus ring / soft tint */
+  --accent-ink:  #0f766e;                 /* links, eyebrows — 5.5:1 on white */
+  --brand: linear-gradient(135deg, #0e7490 0%, #0f766e 55%, #115e59 100%);
+  --brand-ink: #ffffff;                   /* text on --brand */
+  --brand-shadow: 0 4px 14px -4px rgba(15, 118, 110, .45);
+  --brand-glow:
+    radial-gradient(60% 80% at 78% -10%, rgba(13, 148, 136, .12), transparent 60%),
+    radial-gradient(50% 70% at 12% 110%, rgba(14, 116, 144, .07), transparent 60%);
+
+  /* Data series (validated pair: core=warm red, skin=cool blue) */
+  --series-core: #e34948;
+  --series-skin: #2a78d6;
+
+  /* Status — marks (lines/dots/borders, ≥3:1) and inks (text, ≥4.5:1) */
+  --good:         #0ca30c;  --good-ink:     #0a7d0a;
+  --warning:      #eda100;  --warning-ink:  #8a5f00;
+  --serious:      #ec835a;  --serious-ink:  #b8451a;
+  --critical:     #cf3535;  --critical-ink: #cf3535;
+  --critical-weak: color-mix(in srgb, var(--critical) 6%, var(--surface-1));
+
+  /* WBGT risk badge (frontend-owned so dark mode can re-step them) */
+  --risk-green:  #1a7f3c;   --risk-green-ink:  #ffffff;
+  --risk-yellow: #f5b310;   --risk-yellow-ink: #3a2a00;
+  --risk-orange: #c14a0b;   --risk-orange-ink: #ffffff;
+  --risk-red:    #bf2727;   --risk-red-ink:    #ffffff;
+  --risk-black:  #171a21;   --risk-black-ink:  #ffffff;
+
+  --radius: 16px;
+  --radius-sm: 10px;
+  --shadow: 0 1px 2px rgba(12, 18, 32, .05), 0 10px 30px -14px rgba(12, 18, 32, .14);
+  --shadow-lg: 0 2px 8px rgba(12, 18, 32, .06), 0 28px 64px -28px rgba(12, 18, 32, .22);
+  --maxw: 1180px;
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'SF Mono', 'JetBrains Mono', ui-monospace, 'Menlo', monospace;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --surface-0: #0a0e15;
+  --surface-1: #111722;
+  --surface-2: #18202e;
+  --border:    #232c3c;
+  --border-strong: #37435a;
+  --ink-1: #e9edf5;
+  --ink-2: #a6b1c5;
+  --ink-3: #8290a9;
+
+  --accent:      #2dd4bf;
+  --accent-weak: #123734;
+  --accent-ink:  #3ee0cb;
+  --brand: linear-gradient(135deg, #3ce2cd 0%, #2dd4bf 55%, #22b3a2 100%);
+  --brand-ink: #032a26;                   /* dark ink on bright teal */
+  --brand-shadow: 0 4px 16px -4px rgba(45, 212, 191, .35);
+  --brand-glow:
+    radial-gradient(60% 80% at 78% -10%, rgba(45, 212, 191, .10), transparent 60%),
+    radial-gradient(50% 70% at 12% 110%, rgba(56, 189, 248, .05), transparent 60%);
+
+  --series-core: #e66767;
+  --series-skin: #4b95ec;
+
+  --good:     #33bd33;  --good-ink:     #4dcc4d;
+  --warning:  #f0b12e;  --warning-ink:  #f4c258;
+  --serious:  #f09a72;  --serious-ink:  #f4ab88;
+  --critical: #e35b5b;  --critical-ink: #e35b5b;
+  --critical-weak: color-mix(in srgb, var(--critical) 10%, var(--surface-1));
+
+  --risk-green:  #1a8140;   --risk-green-ink:  #ffffff;
+  --risk-yellow: #f2c032;   --risk-yellow-ink: #302300;
+  --risk-orange: #e2712c;   --risk-orange-ink: #2b1200;
+  --risk-red:    #c93636;   --risk-red-ink:    #ffffff;
+  --risk-black:  #04060a;   --risk-black-ink:  #ffffff;
+
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px -14px rgba(0, 0, 0, .7);
+  --shadow-lg: 0 2px 8px rgba(0, 0, 0, .5), 0 28px 64px -28px rgba(0, 0, 0, .8);
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  background: var(--surface-0);
+  color: var(--ink-1);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, h4 { line-height: 1.15; letter-spacing: -0.02em; margin: 0; font-weight: 650; }
+p { margin: 0; }
+a { color: var(--accent-ink); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { font-family: inherit; cursor: pointer; }
+::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+
+.wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+.muted { color: var(--ink-3); }
+.eyebrow {
+  font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--accent-ink);
+}
+
+/* ---- Cards ---- */
+.card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+/* ---- Buttons ---- */
+.btn {
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  padding: 11px 18px; font-weight: 600; font-size: 15px;
+  display: inline-flex; align-items: center; gap: 8px; transition: .15s;
+}
+.btn:focus-visible, .segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn-primary { background: var(--brand); color: var(--brand-ink); box-shadow: var(--brand-shadow); }
+.btn-primary:hover { filter: brightness(1.05) saturate(1.05); text-decoration: none; transform: translateY(-1px); }
+.btn-primary:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+.btn-ghost { background: transparent; color: var(--ink-1); border-color: var(--border-strong); }
+.btn-ghost:hover { background: var(--surface-2); text-decoration: none; }
+
+/* ---- Form controls ---- */
+label.field { display: block; margin-bottom: 14px; }
+.field > span { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 5px; }
+input[type='number'], input[type='text'], select {
+  width: 100%; padding: 9px 11px; font-size: 14.5px; font-family: inherit;
+  color: var(--ink-1); background: var(--surface-1);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  transition: .15s;
+}
+input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+.range-row { display: flex; align-items: center; gap: 12px; }
+.range-row input[type='range'] { flex: 1; accent-color: var(--accent); }
+.range-val { font-variant-numeric: tabular-nums; font-weight: 650; min-width: 66px; text-align: right; color: var(--ink-1); }
+
+/* ---- Segmented control (mode tabs) ---- */
+.segmented { display: grid; grid-auto-flow: column; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: var(--radius-sm); }
+.segmented button {
+  border: none; background: transparent; padding: 10px 10px; border-radius: 7px;
+  font-weight: 600; font-size: 14px; color: var(--ink-2); transition: .15s;
+}
+.segmented button[aria-pressed='true'] { background: var(--surface-1); color: var(--ink-1); box-shadow: var(--shadow); }
+
+/* ---- Pills / chips ---- */
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+  border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--border);
+}
+
+/* ---- Stat tiles ---- */
+.tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.tile { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 13px 15px; }
+.tile .k { font-size: 12px; font-weight: 600; color: var(--ink-3); display: flex; align-items: center; gap: 5px; }
+.tile .v { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 3px; }
+.tile .u { font-size: 13px; font-weight: 600; color: var(--ink-3); }
+
+/* ---- Info dot / tooltip ---- */
+.info { position: relative; display: inline-flex; width: 15px; height: 15px; border-radius: 50%;
+  background: var(--surface-1); border: 1px solid var(--border-strong); color: var(--ink-3);
+  font-size: 10px; font-weight: 700; align-items: center; justify-content: center; cursor: help; }
+.info:hover .tip, .info:focus .tip { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.tip {
+  position: absolute; bottom: 132%; left: 50%; transform: translate(-50%, 4px);
+  width: 220px; padding: 9px 11px; background: var(--ink-1); color: var(--surface-1);
+  font-size: 12px; font-weight: 500; line-height: 1.45; border-radius: 8px; z-index: 20;
+  opacity: 0; transition: .15s; box-shadow: var(--shadow-lg);
+  /* At rest the tip is invisible but must NOT intercept pointer events, or it
+     silently steals clicks from controls that overlap its (hidden) box. */
+  pointer-events: none;
+}
+
+/* ---- Envelope / honesty banner ---- */
+.envelope { border-left: 4px solid var(--warning); padding: 14px 16px; border-radius: var(--radius-sm);
+  background: var(--surface-2); font-size: 13.5px; }
+.envelope.validated { border-left-color: var(--good); }
+.envelope.beta { border-left-color: var(--warning); }
+.envelope h4 { font-size: 14px; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+.envelope ul { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); }
+.envelope li { margin: 3px 0; }
+
+/* ---- Risk badge (headline WBGT level) ---- */
+.risk-badge {
+  border-radius: 12px; padding: 12px 16px; min-width: 128px; text-align: center;
+  border: 1px solid color-mix(in srgb, var(--ink-1) 10%, transparent);
+}
+
+/* ---- Sections ---- */
+section { padding: 76px 0; }
+.section-head { max-width: 660px; margin-bottom: 40px; }
+.section-head h2 { font-size: clamp(26px, 3.4vw, 36px); margin: 10px 0 12px; }
+.section-head p { color: var(--ink-2); font-size: 16.5px; }
+
+/* ---- Independent-scroll panes (desktop): params left, results right, each
+       scrolls on its own so a parameter can stay in view while reading results. */
+.pane { position: sticky; top: 78px; max-height: calc(100vh - 96px); overflow-y: auto; overscroll-behavior: contain; }
+.pane::-webkit-scrollbar { width: 9px; }
+.pane::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+.pane::-webkit-scrollbar-thumb:hover { background: var(--ink-3); background-clip: content-box; }
+.pane::-webkit-scrollbar-track { background: transparent; }
+.pane { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+/* ---- Results action bar — pin / export stay reachable while the pane scrolls ---- */
+.result-toolbar {
+  position: sticky; top: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 2px 9px;
+  background: color-mix(in srgb, var(--surface-0) 86%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+}
+.result-toolbar .rt-label {
+  font-size: 11px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--ink-3);
+}
+.result-toolbar .rt-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.rt-btn { padding: 6px 11px !important; font-size: 12.5px !important; }
+
+/* Live-update status chip */
+.live { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent); }
+.live.busy .dot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* ---- Checkbox rows (interventions / toggles) ---- */
+.chk { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
+  color: var(--ink-2); cursor: pointer; margin-top: 10px; }
+.chk input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px; }
+
+/* ---- Expert collapsible ---- */
+.expert { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px;
+  margin-bottom: 18px; background: var(--surface-2); }
+.expert > summary { cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--ink-3); list-style: none; }
+.expert > summary::-webkit-details-marker { display: none; }
+.expert > summary::before { content: '▸  '; }
+.expert[open] > summary::before { content: '▾  '; }
+
+/* ---- Print (report → PDF): keep only the results column ---- */
+@media print {
+  .no-print { display: none !important; }
+  .pane { position: static !important; max-height: none !important; overflow: visible !important; }
+  .tool-grid { grid-template-columns: 1fr !important; }
+  header, section { padding: 0 !important; }
+  body { background: #fff; }
+  .card { box-shadow: none; break-inside: avoid; }
+}
+
+/* ---- Responsive ---- */
+@media (max-width: 960px) {
+  .tool-grid { grid-template-columns: 1fr !important; }
+  .pane { position: static !important; max-height: none !important; overflow: visible !important; }
+  /* Pane no longer scrolls on its own — pin the bar below the page header instead. */
+  .result-toolbar { top: 60px; }
+}
+@media (max-width: 620px) {
+  .hide-sm { display: none; }
+  section { padding: 48px 0; }
+  .wrap { padding: 0 18px; }
+}

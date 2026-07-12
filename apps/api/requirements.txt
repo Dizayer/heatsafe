@@ -1,0 +1,5 @@
+# HeatSafe API runtime deps. Install the core engine alongside:
+#   pip install -e ../../packages/heatsafe-core
+fastapi>=0.110
+uvicorn[standard]>=0.27
+heatsafe-core  # editable: pip install -e ../../packages/heatsafe-core

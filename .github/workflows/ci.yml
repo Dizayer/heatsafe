@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  engine:
+    name: Engine (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12', '3.13']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install heatsafe-core
+        run: pip install -e "packages/heatsafe-core[dev]"
+
+      - name: Test
+        run: pytest packages/heatsafe-core/tests -q
+
+      # HeatSafe runs in the browser under WebAssembly, where numba/llvmlite do not
+      # exist and scipy is dead weight. Re-introducing any of them — directly or as a
+      # transitive dependency — silently breaks the browser build, so fail loudly here
+      # rather than at a user's first page load. See docs/SCIENCE_LOG.md §14.
+      - name: Guard — engine must stay free of compiled/JIT dependencies
+        run: |
+          python - <<'PY'
+          import importlib.util as u, sys
+          banned = ["numba", "llvmlite", "scipy", "pythermalcomfort"]
+          found = [m for m in banned if u.find_spec(m)]
+          if found:
+              print(f"::error::Banned dependency present: {', '.join(found)}. "
+                    "heatsafe-core must have no compiled or JIT dependencies so it can "
+                    "run in the browser under Pyodide. See docs/SCIENCE_LOG.md section 14.")
+              sys.exit(1)
+          import heatsafe.browser  # must import with no network stack either
+          leaked = [m for m in ("requests", *banned) if m in sys.modules]
+          if leaked:
+              print(f"::error::heatsafe.browser pulled in {', '.join(leaked)} — "
+                    "the browser entry point must stay pure.")
+              sys.exit(1)
+          print("OK: no compiled/JIT dependencies; heatsafe.browser is network-free.")
+          PY
+
+  app:
+    name: App (build + in-browser engine)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install build tooling for the engine wheel
+        run: pip install build
+
+      - run: npm ci
+        working-directory: apps/web
+
+      - run: npm run lint
+        working-directory: apps/web
+
+      # `prebuild` assembles the Pyodide runtime + wheels, so this also proves the
+      # in-browser engine is reproducible from a clean checkout.
+      - run: npm run build
+        working-directory: apps/web
+        env:
+          PYTHON: python
+
+      - name: Check the built site carries the engine
+        working-directory: apps/web
+        run: |
+          test -f dist/pyodide/pyodide.asm.wasm || { echo "::error::Pyodide runtime missing from dist/"; exit 1; }
+          ls dist/wheels/heatsafe_core-*.whl >/dev/null || { echo "::error::heatsafe-core wheel missing from dist/"; exit 1; }
+          echo "OK: dist/ contains the in-browser engine."

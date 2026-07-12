@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "heatsafe-core"
+version = "3.0.0a0"
+description = "HeatSafe — open-source heat-strain assessment engine (ISO 7243 WBGT + ISO 7933 PHS + Gagge 2-node + JOS-3 sport)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Yazid Kaced", email = "yazid.kaced@gmail.com" }]
+keywords = ["heat stress", "thermoregulation", "ISO 7933", "WBGT", "Gagge", "JOS-3", "occupational health", "sport science"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Healthcare Industry",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Operating System :: OS Independent",
+]
+
+# Deliberately free of compiled and JIT dependencies (no scipy, no numba/llvmlite),
+# so the engine installs in seconds and runs unmodified in the browser under
+# Pyodide/WebAssembly. See docs/SCIENCE_LOG.md §14.
+dependencies = [
+    "numpy>=1.24.0",
+    "jos3>=0.5.0",
+    "requests>=2.31.0",   # weather only; imported lazily so the browser build never needs it
+]
+
+[project.urls]
+Homepage = "https://github.com/Dizayer/heatsafe"
+Documentation = "https://github.com/Dizayer/heatsafe/tree/main/docs"
+Issues = "https://github.com/Dizayer/heatsafe/issues"
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "build>=1.0"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["heatsafe*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

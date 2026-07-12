@@ -1,0 +1,356 @@
+import { useRef, type ReactNode } from 'react';
+import type { Assessment } from '../types';
+import { useUnits } from '../units';
+import { exportChartPng, exportCsv, printReport } from '../exportResults';
+import { TempChart } from './TempChart';
+
+// Integrated-verdict severity → colour name (aligned with RISK_STYLE) and label.
+const SEV_NAMES = ['GREEN', 'YELLOW', 'ORANGE', 'RED', 'BLACK'];
+const SEV_LABELS = ['Low', 'Moderate', 'High', 'Very High', 'Extreme'];
+
+function Signal({ name, sev, detail }: { name: string; sev: number; detail: string }) {
+  const st = RISK_STYLE[SEV_NAMES[sev]] ?? { bg: 'var(--ink-3)' };
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+      <span aria-hidden style={{ width: 10, height: 10, borderRadius: '50%', background: st.bg, flexShrink: 0 }} />
+      <div style={{ lineHeight: 1.25 }}>
+        <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-3)', letterSpacing: '.04em', textTransform: 'uppercase' }}>{name}</div>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-1)' }}>{detail}</div>
+      </div>
+    </div>
+  );
+}
+
+const RISK_STYLE: Record<string, { bg: string; ink: string }> = {
+  GREEN:  { bg: 'var(--risk-green)',  ink: 'var(--risk-green-ink)' },
+  YELLOW: { bg: 'var(--risk-yellow)', ink: 'var(--risk-yellow-ink)' },
+  ORANGE: { bg: 'var(--risk-orange)', ink: 'var(--risk-orange-ink)' },
+  RED:    { bg: 'var(--risk-red)',    ink: 'var(--risk-red-ink)' },
+  BLACK:  { bg: 'var(--risk-black)',  ink: 'var(--risk-black-ink)' },
+};
+
+function Info({ text }: { text: string }) {
+  return <span className="info" tabIndex={0}>i<span className="tip">{text}</span></span>;
+}
+
+function Tile({ k, v, u, tip }: { k: string; v: string; u?: string; tip?: string }) {
+  return (
+    <div className="tile">
+      <div className="k">{k}{tip && <Info text={tip} />}</div>
+      <div className="v">{v} {u && <span className="u">{u}</span>}</div>
+    </div>
+  );
+}
+
+export function ResultPanel({ a, pinned, onPin, onClearPin }: {
+  a: Assessment;
+  pinned?: Assessment | null;
+  onPin?: () => void;
+  onClearPin?: () => void;
+}) {
+  const u = useUnits();
+  const chartWrap = useRef<HTMLDivElement>(null);
+  const p = a.phs;
+  const r = a.recommendations;
+  const tl = a.timeline;
+  const iv = a.interventions;
+  const beta = a.envelope.status === 'beta-screening';
+  const ceilingHit = p.tre_ceiling_reached;
+
+  const overallStyle = RISK_STYLE[a.overall.level] ?? { bg: 'var(--ink-3)', ink: '#fff' };
+  const c = a.overall.components;
+
+  const doPng = () => {
+    const svg = chartWrap.current?.querySelector('svg');
+    if (svg) exportChartPng(svg as SVGSVGElement, a.mode);
+  };
+
+  // Applied intervention chips
+  const chips: string[] = [];
+  if (iv.precooling) chips.push(`Pre-cooling −${u.dTemp(iv.precool_delta_c).toFixed(1)}${u.tempU}`);
+  if (iv.cooling_power_w) chips.push(`Active cooling ${iv.cooling_power_w} W`);
+  if (iv.precipitation_mm_h) chips.push(`Rain −${iv.rain_sweat_reduction_pct}% sweat`);
+
+  const dlimText = tl.reached_limit
+    ? `${tl.dlim_min} min`
+    : `> ${tl.duration_min} min`;
+  const dlimReason = tl.dlim_limit === 'water' ? 'body-water loss limit'
+    : tl.dlim_limit === 'core' ? 'core-temperature limit' : 'no limit reached in session';
+
+  return (
+    <div style={{ display: 'grid', gap: 18 }}>
+      {/* Persistent action bar — stays pinned to the top of the results column while it scrolls */}
+      <div className="result-toolbar no-print">
+        <span className="rt-label">{a.mode[0].toUpperCase() + a.mode.slice(1)} scenario</span>
+        <div className="rt-actions">
+          {onPin && (pinned
+            ? <button className="btn btn-ghost rt-btn" onClick={onClearPin}>Clear compare</button>
+            : <button className="btn btn-ghost rt-btn" onClick={onPin}>Pin to compare</button>)}
+          <button className="btn btn-ghost rt-btn" onClick={() => exportCsv(a)}>CSV</button>
+          <button className="btn btn-ghost rt-btn" onClick={doPng}>Graph PNG</button>
+          <button className="btn btn-ghost rt-btn" onClick={printReport}>Print</button>
+        </div>
+      </div>
+
+      {a.envelope_exceeded && (
+        <div className="envelope beta" style={{ borderLeftColor: 'var(--critical)' }}>
+          <h4>⚠ Outside validated range</h4>
+          <ul>{a.envelope_notes.map((n) => <li key={n}>{n}</li>)}</ul>
+        </div>
+      )}
+
+      {/* Integrated headline: worst of environment / core temp / dehydration */}
+      <div className="card" style={{ padding: 18 }}>
+        <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+          <div className="risk-badge" style={{ background: overallStyle.bg, color: overallStyle.ink }}>
+            <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.08em', opacity: .9 }}>OVERALL RISK</div>
+            <div style={{ fontSize: 20, fontWeight: 750 }}>{a.overall.label}</div>
+          </div>
+          <div style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.45 }}>
+            {a.overall.message}
+          </div>
+        </div>
+
+        {/* Component breakdown — fixed grid so the three signals never re-wrap with message length */}
+        <div style={{
+          marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)',
+          display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14,
+        }}>
+          <Signal name="Environment" sev={c.environment.severity}
+            detail={`${c.environment.label} · WBGT ${u.fmtWbgt(a.wbgt_effective)}${u.tempU}`} />
+          <Signal name="Core temp" sev={c.core_temp.severity}
+            detail={`${SEV_LABELS[c.core_temp.severity]} · peak ${u.fmtTemp(c.core_temp.peak_c, 1)}${u.tempU}`} />
+          <Signal name="Dehydration" sev={c.dehydration.severity}
+            detail={c.dehydration.level[0].toUpperCase() + c.dehydration.level.slice(1)} />
+        </div>
+
+        {a.overall.note && (
+          <div style={{ marginTop: 12, padding: '9px 12px', background: 'var(--critical-weak)', color: 'var(--critical-ink)', borderRadius: 9, fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>
+            ⚠ {a.overall.note}
+          </div>
+        )}
+        <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)', lineHeight: 1.45 }}>
+          Environmental screen: WBGT {u.fmtWbgt(a.wbgt.wbgt)}{u.tempU} → eff. {u.fmtWbgt(a.wbgt_effective)}{u.tempU} ·{' '}
+          {a.risk.exceeded
+            ? `over the action threshold by ${u.dTemp(Math.abs(a.risk.margin)).toFixed(1)}${u.tempU}`
+            : `${u.dTemp(a.risk.margin).toFixed(1)}${u.tempU} margin`} vs the <b>{a.risk.basis}</b>
+          {a.clothing.wbgt_addon > 0 && <> (incl. +{u.dTemp(a.clothing.wbgt_addon).toFixed(1)}{u.tempU} clothing, ISO 7243 Annex D)</>}.
+        </div>
+      </div>
+
+      {/* Applied interventions */}
+      {chips.length > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: -8 }}>
+          {chips.map((c) => <span key={c} className="pill" style={{ color: 'var(--accent-ink)', borderColor: 'currentColor' }}>{c}</span>)}
+        </div>
+      )}
+
+      {/* Exposure timeline / Dlim */}
+      <div className="card" style={{ padding: 18 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+          <h3 style={{ fontSize: 15 }}>Safe exposure
+            <Info text="Duration-limited exposure (Dlim): the earliest of the core-temperature limit (danger threshold) and the body-water-loss limit, per ISO 7933. An estimate, not a guarantee." />
+          </h3>
+          <div style={{ fontSize: 22, fontWeight: 750, color: tl.reached_limit ? 'var(--critical-ink)' : 'var(--good-ink)', fontVariantNumeric: 'tabular-nums' }}>
+            {dlimText}
+          </div>
+        </div>
+        <div style={{ fontSize: 13, color: 'var(--ink-3)', marginTop: 2 }}>
+          {tl.reached_limit ? `Binding limit: ${dlimReason}.` : `${dlimReason} within the ${tl.duration_min}-min session.`}
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+          <TimeChip label="Caution" min={tl.t_caution} tone="var(--warning-ink)" />
+          <TimeChip label="Warning" min={tl.t_warning} tone="var(--serious-ink)" />
+          <TimeChip label="Danger" min={tl.t_danger} tone="var(--critical-ink)" />
+          <TimeChip label="Water limit" min={tl.dlim_water_min} tone="var(--accent-ink)" />
+        </div>
+      </div>
+
+      {/* Chart */}
+      <div className="card" style={{ padding: '18px 18px 12px' }} ref={chartWrap}>
+        <h3 style={{ fontSize: 15, marginBottom: 8 }}>Predicted core &amp; skin temperature</h3>
+        <TempChart a={a} pinned={pinned} />
+        {ceilingHit && (
+          <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--critical)', fontWeight: 600 }}>
+            ⚠ Core temperature reached the {u.fmtTemp(42, 0)} {u.tempU} model-validity ceiling
+            {p.tre_ceiling_min ? ` at ~${p.tre_ceiling_min} min` : ''} — treat as extreme/unsafe.
+          </div>
+        )}
+      </div>
+
+      {/* Comparison deltas */}
+      {pinned && <CompareRow a={a} b={pinned} u={u} />}
+
+      {/* Stat tiles */}
+      <div className="tiles">
+        <Tile k="Peak core temp" v={u.fmtTemp(p.tre_max, 1)} u={u.tempU}
+          tip="Highest predicted core (rectal-proxy) temperature. 42 °C is the model-validity ceiling, not a clinical limit." />
+        <Tile k="Final core temp" v={u.fmtTemp(p.tre_final, 1)} u={u.tempU} />
+        <Tile k="Dehydration risk" v={p.dehydration_risk[0].toUpperCase() + p.dehydration_risk.slice(1)}
+          tip="From predicted total sweat loss vs body mass, thresholds adjusted for acclimatization (Sawka 2007)." />
+        <Tile k="Fluid to replace" v={u.fmtVol(p.fluid_intake_l)} u={u.volU}
+          tip="≈80% of predicted total sweat loss over the session (Sawka 2007)." />
+        {beta && a.thermal_strain_index !== null ? (
+          <Tile k="Thermal strain (0–10)" v={a.thermal_strain_index.toFixed(1)}
+            tip="Core-temperature strain index. The heart-rate term of Moran's PSI is omitted — HeatSafe has no HR input." />
+        ) : (
+          <Tile k="Skin wettedness" v={(p.wreq_final * 100).toFixed(0)} u="%"
+            tip="Fraction of skin covered by sweat at the end. 100% = evaporative cooling is maxed out." />
+        )}
+        <Tile k="Sweat rate" v={u.fmtVol(p.sw_vol_lh)} u={u.volRateU} />
+      </div>
+
+      {/* Recommendations */}
+      <div className="card" style={{ padding: 18 }}>
+        <h3 style={{ fontSize: 15, marginBottom: 10 }}>Recommendations</h3>
+        <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 7, fontSize: 14, color: 'var(--ink-2)' }}>
+          {r.core_temp_message && <li>{u.advice(r.core_temp_message)}</li>}
+          <li>{u.advice(r.hydration_message)}</li>
+          <li>{u.advice(r.pace_message)}</li>
+          <li>{u.advice(r.rest_message)}</li>
+        </ul>
+        {r.cancel_activity && (
+          <div style={{ marginTop: 12, padding: '10px 13px', background: 'var(--critical-weak)', color: 'var(--critical-ink)', borderRadius: 9, fontWeight: 600, fontSize: 13.5 }}>
+            {r.safety_message}
+          </div>
+        )}
+      </div>
+
+      {/* Honesty envelope */}
+      <div className={`envelope ${beta || a.envelope_exceeded ? 'beta' : 'validated'}`}>
+        <h4>
+          {a.envelope_exceeded ? '⚠ Extrapolated — this run is outside the validated range'
+            : beta ? '🔬 Beta — screening only' : '✓ Validated engine'}
+          <span className="muted" style={{ fontWeight: 500 }}>· {a.envelope.engine}</span>
+        </h4>
+        <div style={{ color: 'var(--ink-2)' }}><b>Validated range:</b> {a.envelope.validated_range}</div>
+        <ul>{a.envelope.caveats.map((c) => <li key={c}>{c}</li>)}</ul>
+      </div>
+    </div>
+  );
+}
+
+function TimeChip({ label, min, tone }: { label: string; min: number | null; tone: string }) {
+  return (
+    <span className="pill" style={{ color: min != null ? tone : 'var(--ink-3)' }}>
+      {label}: <b style={{ marginLeft: 3 }}>{min != null ? `${min} min` : '—'}</b>
+    </span>
+  );
+}
+
+// Dehydration category → the 4-colour severity scale (low=green … critical=red).
+const DEH_ORDER = ['low', 'moderate', 'high', 'critical'];
+const dehStyle = (lvl: string) => RISK_STYLE[SEV_NAMES[Math.max(0, DEH_ORDER.indexOf(lvl))]] ?? { bg: 'var(--ink-3)', ink: '#fff' };
+const overallBg = (x: Assessment) => (RISK_STYLE[x.overall.level] ?? { bg: 'var(--ink-3)' }).bg;
+const overallInk = (x: Assessment) => (RISK_STYLE[x.overall.level] ?? { ink: '#fff' }).ink;
+
+/** One aligned row of the compare grid (4 grid cells via a transparent fragment). */
+function CmpRow({ label, bCell, aCell, delta, color }: {
+  label: string; bCell: ReactNode; aCell: ReactNode; delta: ReactNode; color: string;
+}) {
+  return (
+    <>
+      <div style={{ color: 'var(--ink-2)', fontWeight: 600 }}>{label}</div>
+      <div>{bCell}</div>
+      <div>{aCell}</div>
+      <div style={{ textAlign: 'right', color, fontWeight: 700, whiteSpace: 'nowrap' }}>{delta}</div>
+    </>
+  );
+}
+
+function CmpHead({ children }: { children: ReactNode }) {
+  return (
+    <div style={{
+      gridColumn: '1 / -1', fontSize: 10.5, fontWeight: 700, letterSpacing: '.06em',
+      textTransform: 'uppercase', color: 'var(--ink-3)', marginTop: 4, paddingTop: 7,
+      borderTop: '1px solid var(--border)',
+    }}>{children}</div>
+  );
+}
+
+function Pill({ bg, ink, children }: { bg: string; ink: string; children: ReactNode }) {
+  return <span style={{ background: bg, color: ink, borderRadius: 6, padding: '1px 8px', fontSize: 12, fontWeight: 700 }}>{children}</span>;
+}
+
+function CompareRow({ a, b, u }: { a: Assessment; b: Assessment; u: ReturnType<typeof useUnits> }) {
+  const num = (x: unknown) => Number(x);
+  // Each run's safe exposure falls back to ITS OWN session duration when no limit
+  // was reached (finding #9) — mixing the two runs' durations skewed the delta.
+  const aExpo = a.timeline.dlim_min ?? a.timeline.duration_min;
+  const bExpo = b.timeline.dlim_min ?? b.timeline.duration_min;
+
+  const sgn = (n: number) => (n > 0 ? '+' : '');
+  const trim = (n: number) => (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(1));
+  const arrow = (d: number) => (d > 0 ? '↑' : d < 0 ? '↓' : '–');
+  // green when the change is an improvement for `a` vs pinned `b`
+  const col = (d: number, goodIsDown = true) =>
+    d === 0 ? 'var(--ink-3)' : (d < 0) === goodIsDown ? 'var(--good-ink)' : 'var(--critical-ink)';
+
+  const dTa = num(a.environment.ta) - num(b.environment.ta);
+  const dRh = num(a.environment.rh) - num(b.environment.rh);
+  const dDur = num(a.environment.duration_min) - num(b.environment.duration_min);
+  const dWb = a.wbgt_effective - b.wbgt_effective;
+  const dCore = a.phs.tre_max - b.phs.tre_max;
+  const dExpo = aExpo - bExpo;
+  const dFluid = a.phs.fluid_intake_l - b.phs.fluid_intake_l;
+  const dDeh = DEH_ORDER.indexOf(a.phs.dehydration_risk) - DEH_ORDER.indexOf(b.phs.dehydration_risk);
+  const dRisk = a.overall.severity - b.overall.severity;
+
+  const expoStr = (x: Assessment, mins: number) => (x.timeline.reached_limit ? `${mins} min` : `>${mins} min`);
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+  return (
+    <div className="card" style={{ padding: '14px 16px' }}>
+      <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-2)', marginBottom: 10 }}>
+        Compare — pinned {b.mode !== a.mode ? `(${b.mode}) ` : ''}vs this run
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <div style={{
+          display: 'grid', gridTemplateColumns: 'minmax(92px, 1.1fr) 1fr 1fr auto',
+          gap: '5px 12px', alignItems: 'center', minWidth: 320,
+          fontSize: 13, fontVariantNumeric: 'tabular-nums',
+        }}>
+          {/* header */}
+          <div />
+          <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' }}>Pinned</div>
+          <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' }}>This run</div>
+          <div className="muted" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', textAlign: 'right' }}>Δ</div>
+
+          <CmpHead>Conditions</CmpHead>
+          <CmpRow label="Air temp" color={col(dTa)}
+            bCell={`${u.fmtTemp(num(b.environment.ta), 0)}${u.tempU}`}
+            aCell={`${u.fmtTemp(num(a.environment.ta), 0)}${u.tempU}`}
+            delta={dTa === 0 ? '–' : `${sgn(u.dTemp(dTa))}${trim(u.dTemp(dTa))}${u.tempU}`} />
+          <CmpRow label="Humidity" color={col(dRh)}
+            bCell={`${num(b.environment.rh)}%`} aCell={`${num(a.environment.rh)}%`}
+            delta={dRh === 0 ? '–' : `${sgn(dRh)}${dRh}%`} />
+          <CmpRow label="Duration" color="var(--ink-3)"
+            bCell={`${num(b.environment.duration_min)} min`} aCell={`${num(a.environment.duration_min)} min`}
+            delta={dDur === 0 ? '–' : `${sgn(dDur)}${dDur} min`} />
+          <CmpRow label="WBGT eff." color={col(dWb)}
+            bCell={`${u.fmtWbgt(b.wbgt_effective)}${u.tempU}`} aCell={`${u.fmtWbgt(a.wbgt_effective)}${u.tempU}`}
+            delta={dWb === 0 ? '–' : `${sgn(u.dTemp(dWb))}${trim(u.dTemp(dWb))}${u.tempU}`} />
+
+          <CmpHead>Result</CmpHead>
+          <CmpRow label="Overall risk" color={col(dRisk)}
+            bCell={<Pill bg={overallBg(b)} ink={overallInk(b)}>{b.overall.label}</Pill>}
+            aCell={<Pill bg={overallBg(a)} ink={overallInk(a)}>{a.overall.label}</Pill>}
+            delta={<span style={{ fontSize: 15 }}>{arrow(dRisk)}</span>} />
+          <CmpRow label="Peak core" color={col(dCore)}
+            bCell={`${u.fmtTemp(b.phs.tre_max, 1)}${u.tempU}`} aCell={`${u.fmtTemp(a.phs.tre_max, 1)}${u.tempU}`}
+            delta={dCore === 0 ? '–' : `${sgn(u.dTemp(dCore))}${u.dTemp(dCore).toFixed(1)}${u.tempU}`} />
+          <CmpRow label="Dehydration" color={col(dDeh)}
+            bCell={<Pill bg={dehStyle(b.phs.dehydration_risk).bg} ink={dehStyle(b.phs.dehydration_risk).ink}>{cap(b.phs.dehydration_risk)}</Pill>}
+            aCell={<Pill bg={dehStyle(a.phs.dehydration_risk).bg} ink={dehStyle(a.phs.dehydration_risk).ink}>{cap(a.phs.dehydration_risk)}</Pill>}
+            delta={<span style={{ fontSize: 15 }}>{arrow(dDeh)}</span>} />
+          <CmpRow label="Safe exposure" color={col(dExpo, false)}
+            bCell={expoStr(b, bExpo)} aCell={expoStr(a, aExpo)}
+            delta={dExpo === 0 ? '–' : `${sgn(dExpo)}${dExpo} min`} />
+          <CmpRow label="Fluid to replace" color={col(dFluid)}
+            bCell={`${u.fmtVol(b.phs.fluid_intake_l)} ${u.volU}`} aCell={`${u.fmtVol(a.phs.fluid_intake_l)} ${u.volU}`}
+            delta={dFluid === 0 ? '–' : `${sgn(u.toVol(dFluid))}${u.fmtVol(dFluid)} ${u.volU}`} />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,21 @@
+{
+  "title": "HeatSafe: Open-source heat-strain assessment for sedentary, occupational, and sport populations",
+  "description": "HeatSafe couples ISO 7243 WBGT screening with a population-appropriate thermoregulatory engine: the Gagge 2-node model (Ji 2022) for sedentary assessment, the ISO 7933:2009 Predicted Heat Strain model for occupational work, and the JOS-3 17-segment model (Takahashi 2021) for a beta sport-screening mode. Population stratification by sex and age adjusts sweat capacity and baseline core temperature (Havenith 2001; Gagnon & Kenny 2012; Kenney & Munce 2003). Every coefficient and validation limit traces to a primary source; each mode states its validated envelope. The engine has no compiled or JIT dependencies and runs unmodified in the browser under WebAssembly, so results are reproducible from a web browser alone. Previously released as Regul'Heat (v2.6.1). Licensing: the citable science engine (packages/heatsafe-core) is MIT; the web application (apps/) is AGPL-3.0-or-later — see LICENSING.md.",
+  "creators": [
+    { "name": "Kaced, Yazid", "orcid": "0009-0009-1485-0640" }
+  ],
+  "version": "3.0.0a0",
+  "license": { "id": "MIT" },
+  "upload_type": "software",
+  "access_right": "open",
+  "keywords": [
+    "heat stress", "thermoregulation", "ISO 7933", "ISO 7243", "WBGT",
+    "Gagge two-node model", "JOS-3", "occupational health", "sport science",
+    "population stratification"
+  ],
+  "related_identifiers": [
+    { "identifier": "10.1016/j.buildenv.2022.109385", "relation": "isDocumentedBy", "scheme": "doi" },
+    { "identifier": "10.1016/j.enbuild.2020.110575", "relation": "isDocumentedBy", "scheme": "doi" },
+    { "identifier": "10.1152/jappl.2001.90.5.1943", "relation": "isDocumentedBy", "scheme": "doi" }
+  ]
+}
