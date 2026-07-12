@@ -125,7 +125,7 @@ Thresholds for low/moderate/high/critical dehydration risk, adjusted by acclimat
 
 ### 2.5 External Work Efficiency
 
-For all sedentary and occupational activities modelled in v2.6.1: external work W = 0.  
+For all sedentary and occupational activities modelled in v1.0: external work W = 0.  
 This is appropriate for the included activity types (sedentary tasks, manual occupational work) where mechanical external work is negligible or zero.
 
 **Reference:** ISO 7933:2009 — W = 0 is the default assumption for occupational populations.
@@ -201,7 +201,7 @@ ISO 7933:2009 was validated for metabolic rates M = 100–450 W/m² (approximate
 
 **Sedentary mode** covers M = 58–290 W/m² (ISO 8996:2021 Table C.1: ~1–5 MET). These metabolic rates are within or below the ISO 7933 validation range. The Gagge 2-node model is used for sedentary mode, as it provides more realistic sigmoid Tre trajectories for low-M populations.
 
-**Both modes** apply ISO 7933 heat balance equations (Ereq, Emax, wreq, sweat volume) — within their respective validated M ranges. No extrapolation beyond the ISO envelope is performed in v2.6.1.
+**Both modes** apply ISO 7933 heat balance equations (Ereq, Emax, wreq, sweat volume) — within their respective validated M ranges. No extrapolation beyond the ISO envelope is performed in v1.0.
 
 ### 3.2 42°C Tre Hard Ceiling
 
@@ -229,7 +229,7 @@ Solar irradiance is entered directly (W/m²) by the user or fetched from Open-Me
 
 ### 4.3 Population-Level Corrections — Intra-group Variation Not Captured
 
-v2.6.1 implements sex and age corrections to SWmax (Gagnon & Kenny 2012; Kenney & Munce 2003) and acclimatization-adjusted baseline Tre (Havenith 2001). These are population-level average adjustments.
+v1.0 implements sex and age corrections to SWmax (Gagnon & Kenny 2012; Kenney & Munce 2003) and acclimatization-adjusted baseline Tre (Havenith 2001). These are population-level average adjustments.
 
 Havenith (2001) demonstrated that individual variation within sex/age groups is substantial — particularly in fitness, heat acclimatization level, and sweat gland density. HeatSafe does not capture this intra-group variation. Results represent a population average for the specified sex/age group, not an individual prediction.
 
@@ -312,9 +312,9 @@ This ensures that our internal `_pa(ta, rh)` returns exactly 2.5 / 4.0 / 3.0 kPa
 Run: `pytest tests/test_iso_validation.py -v -s`  
 See `tests/test_iso_validation.py` for full implementation and Pa→RH conversion.
 
-**v2.3.0 note**: Worker mode now uses ISO 7933 Tre (Option A). The table below reflects this — Dlim_re for worker mode is now computed from ISO 7933 Tre, not Gagge.
+**v1.0 note**: Worker mode now uses ISO 7933 Tre (Option A). The table below reflects this — Dlim_re for worker mode is now computed from ISO 7933 Tre, not Gagge.
 
-**Comparison table — v2.3.0 model (ISO Tre for worker) vs ISO 7933 (Ioannou 2019, Table 3):**
+**Comparison table — v1.0 model (ISO Tre for worker) vs ISO 7933 (Ioannou 2019, Table 3):**
 
 Standard person: 70 kg, BSA=1.8 m², non-acclimatized worker.  
 Dlim_re threshold: Tre ≥ 38°C. Dlim_sw threshold: cumul. sweat ≥ 1.8 L (1.0 kg/m²×BSA).
@@ -363,7 +363,7 @@ The following systematic differences between our model and pure ISO 7933 are con
 
 ---
 
-## 6. Population Stratification Methodology (v2.6.1)
+## 6. Population Stratification Methodology
 
 ### 6.1 Rationale
 
@@ -372,7 +372,7 @@ population-level differentiation. Havenith (2001) demonstrated that individualiz
 thermoregulatory parameters (particularly maximum sweat rate, body composition, and
 cardiovascular fitness) significantly improves prediction accuracy across populations.
 
-v2.6.1 introduces sex and age corrections as the first step towards population stratification.
+v1.0 introduces sex and age corrections as the first step towards population stratification.
 These are population-level average adjustments, not individual predictions.
 
 ### 6.2 Implemented Corrections
@@ -408,7 +408,7 @@ Formula: `BF% = 1.2 × BMI + 0.23 × age − 10.8 × sex − 5.4`
 (sex: male = 1, female = 0)
 
 Provides informational body composition estimate when direct measurement is unavailable.
-Valid for adults 18–80, BMI 18–35 kg/m². Not used as a model input in v2.6.1.
+Valid for adults 18–80, BMI 18–35 kg/m². Not used as a model input in v1.0.
 
 #### 6.2.4 Initial Core Temperature
 
@@ -436,7 +436,7 @@ Example: 65-year-old female worker, non-acclimatized:
 ### 6.4 Backward Compatibility
 
 Default parameters (male, age 35) produce multipliers of exactly 1.0 for both sex and age,
-guaranteeing that v2.6.1 outputs are identical to v2.6.0 for the reference subject. This is
+guaranteeing that v1.0 outputs are identical to the previous release for the reference subject. This is
 verified by the regression test `test_default_population_matches_v260`.
 
 ### 6.5 Validation Scope and Limitations
@@ -508,7 +508,7 @@ verified by the regression test `test_default_population_matches_v260`.
 
 ### 8.1 Novel Contributions of HeatSafe
 
-The following elements constitute the publishable novelty of HeatSafe v2.6.1:
+The following elements constitute the publishable novelty of HeatSafe v1.0:
 
 1. **Hybrid thermoregulatory architecture**: Mode-specific thermoregulatory source coupled to ISO 7933 heat balance per minute. Worker mode uses ISO 7933 Tre (regulatory compliance, field-validated for M=100–450 W/m²). Sedentary mode uses Gagge 2-node (sigmoid trajectories, realistic recovery dynamics). To our knowledge this coupling has not been published as an open tool.
 
@@ -602,7 +602,7 @@ George Havenith (Loughborough University) is the author of the 2001 individualiz
 
 ---
 
-## 9. Sport Mode — JOS-3 Integration (v3.0)
+## 9. Sport Mode — JOS-3 Integration
 
 Sport mode was reintroduced after a systematic 40-model review
 (`docs/2026-07-06-sport-model-research.md`) that selected the **JOS-3** 17-segment
@@ -643,7 +643,7 @@ thresholds), solar load on exercising subjects, intermittent team-sport transien
 interventions. Sport predictions are group-level and tend to over-predict (the safe direction for
 a heat-safety screen). Individual-athlete accuracy is **not** claimed.
 
-### 9.6 New references (v3.0)
+### 9.6 New references
 - **Takahashi Y, Nomoto A, Yoda S, et al. (2021).** Thermoregulation model JOS-3 with new
   open-source code. Energy and Buildings 231:110575. DOI: 10.1016/j.enbuild.2020.110575
 - **Moran DS, Shitzer A, Pandolf KB (1998).** A physiological strain index to evaluate heat
@@ -653,7 +653,7 @@ a heat-safety screen). Individual-athlete accuracy is **not** claimed.
 
 ---
 
-## 10. Exposure Timeline & Screening Intervention Layers (v3.0)
+## 10. Exposure Timeline & Screening Intervention Layers
 
 These layers are applied in `assess.py` **around** the validated engines (which are left
 untouched so they remain independently citable). Each is bounded, conservative, and — except the
@@ -733,7 +733,7 @@ Full core-temperature modelling still runs only on the loaded hour.
 
 ---
 
-## 11. Workload-Aware Risk Classification (v3.0)
+## 11. Workload-Aware Risk Classification
 
 **Change:** the headline WBGT risk level is now graded against the ISO 7243 metabolic-rate- and
 acclimatization-adjusted limit (`risk.classify_risk`), not the raw WBGT flag bands (`classify_wbgt`,
@@ -765,7 +765,7 @@ explained rather than surprising.
 
 ---
 
-## 12. Mode- and Activity-Appropriate Risk Scales (v3.0)
+## 12. Mode- and Activity-Appropriate Risk Scales
 
 **Change.** The headline WBGT risk is now graded on a **mode- and activity-appropriate** scale
 (`risk.check_risk(mode, activity)`), not a single ISO 7243 scale for everything:
@@ -811,7 +811,7 @@ relabel + reconciliation-sentence treatment is under evaluation.
 
 ---
 
-## 13. Integrated Headline Verdict (v3.0)
+## 13. Integrated Headline Verdict
 
 **Problem (measured).** The WBGT badge (an environmental screen) and the core-temperature simulation
 (a finite-duration prediction) answer different questions and can diverge. A 108-scenario sport
@@ -836,7 +836,7 @@ risk-communication layer over the (unchanged) physics; it is computed in the cor
 
 ---
 
-## 14. Removing the pythermalcomfort / numba Dependency (v3.0)
+## 14. Removing the pythermalcomfort / numba Dependency
 
 **Change.** The Gagge 2-node engine (Ji 2022 variant) is no longer imported from
 `pythermalcomfort`. Its two required functions — `two_nodes_gagge_ji` and `p_sat_torr` — are now

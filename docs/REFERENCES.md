@@ -160,7 +160,7 @@ https://www.ibm.com/plex/
 
 **ISO 7243:2017 Annex D** — Clothing correction values referenced for WBGT add-ons.
 
-## Effort ceiling & critical environmental limits (v3.0)
+## Effort ceiling & critical environmental limits
 
 - **Cramer MN, Jay O (2019).** Partitional calorimetry. J Appl Physiol 126(2):267–277.
   DOI: 10.1152/japplphysiol.00191.2018
@@ -176,7 +176,7 @@ https://www.ibm.com/plex/
 - ISO 7933:2009 skin-wettedness ceiling `w_max` (0.85 unacclimatized / 1.0 acclimatized) — as
   implemented in `models/iso_tre.py`; primary source (Gagge/Gonzalez) to be re-verified before release.
 
-## Sport engine — JOS-3 validation & artifacts (v3.0)
+## Sport engine — JOS-3 validation & artifacts
 
 - **Oyama T et al. (2023).** Validation of the JOS-3 thermoregulation model for continuous sports
   (marathon, football, rugby sevens, tennis, triathlon, rowing). Temperature.
@@ -190,7 +190,7 @@ https://www.ibm.com/plex/
   JOS-3 predicts core temp at RMSD < 0.3 °C. The HeatSafe 40-model review
   (`docs/2026-07-06-sport-model-research.md`) is the internal source of record.
 
-## Sport-mode WBGT risk scales (v3.0)
+## Sport-mode WBGT risk scales
 
 Sport risk uses each sport's governing-body heat protocol (workload-agnostic WBGT bands), not the
 ISO 7243 occupational metabolic-rate limit — see SCIENCE_LOG §12. Mapping onto the five-colour badge
@@ -207,7 +207,7 @@ is documented there; the federation action thresholds are the anchors.
   consideration ~32 °C (MLS 29 °C). More permissive, matching contact-sport practice. Used for
   **team sport**.
 
-## Screening intervention & exposure layers (v3.0)
+## Screening intervention & exposure layers
 
 The screening layers in `assess.py` are **bounded engineering assumptions** grounded in the sources
 below, not single-paper validated coefficients — they are labelled as such in the UI and Model Card.

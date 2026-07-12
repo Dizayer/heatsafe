@@ -8,7 +8,7 @@ is provably identical to the reference it replaces.
 Provenance of ``fixtures/gagge_golden.json``
 --------------------------------------------
 Generated from ``pythermalcomfort==3.8.0`` (``two_nodes_gagge_ji``), which was
-HeatSafe's engine up to and including v3.0.0a0.  That dependency was removed
+HeatSafe's engine up to and including v1.0.0.  That dependency was removed
 because it hard-requires ``numba``/``llvmlite`` (~350 MB, and unavailable for
 WebAssembly), while the two functions HeatSafe actually used are pure
 math/NumPy.  See ``heatsafe/models/_gagge_ji.py`` for the vendored code and

@@ -33,7 +33,7 @@ const WHEELS_URL = `${import.meta.env.BASE_URL}wheels/`;
 // Wheel filenames are versioned; keep in step with `npm run build:wheels`.
 const WHEELS = [
   `${WHEELS_URL}jos3-0.5.0-py3-none-any.whl`,
-  `${WHEELS_URL}heatsafe_core-3.0.0a0-py3-none-any.whl`,
+  `${WHEELS_URL}heatsafe_core-1.0.0-py3-none-any.whl`,
 ];
 
 /**

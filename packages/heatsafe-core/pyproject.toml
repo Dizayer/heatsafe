@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heatsafe-core"
-version = "3.0.0a0"
+version = "1.0.0"
 description = "HeatSafe — open-source heat-strain assessment engine (ISO 7243 WBGT + ISO 7933 PHS + Gagge 2-node + JOS-3 sport)"
 readme = "README.md"
 requires-python = ">=3.10"

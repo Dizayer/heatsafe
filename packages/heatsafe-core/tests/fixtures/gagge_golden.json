@@ -1,7 +1,7 @@
 {
  "_provenance": {
   "generated_from": "pythermalcomfort==3.8.0 two_nodes_gagge_ji",
-  "note": "Independent oracle. Recorded BEFORE vendoring, from the third-party implementation HeatSafe used up to v3.0.0a0. Do not regenerate from the vendored code \u2014 that would defeat the purpose of the test."
+  "note": "Independent oracle. Recorded BEFORE vendoring, from the third-party implementation HeatSafe used up to v1.0.0. Do not regenerate from the vendored code \u2014 that would defeat the purpose of the test."
  },
  "scenarios": {
   "moderate_heat": {

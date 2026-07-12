@@ -17,7 +17,6 @@ trusted.** Read the [Model Card](docs/MODEL_CARD.md) before trusting a number.
 > **Screening tool — not medical advice.** HeatSafe estimates population-level heat strain and
 > does not replace direct core-temperature measurement or clinical judgement.
 
-*Previously released as **Regul'Heat** (v2.6.1).*
 
 ---
 

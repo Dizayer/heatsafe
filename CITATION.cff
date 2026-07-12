@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "HeatSafe"
 message: "If you use this software, please cite it as below."
 type: software
-version: 3.0.0a0
+version: 1.0.0
 date-released: "2026-07-06"
 # Two licences: the science engine (packages/heatsafe-core) is MIT so it can be
 # freely reused and cited; the application (apps/) is AGPL-3.0. See LICENSING.md.
@@ -10,10 +10,6 @@ license:
   - MIT
   - AGPL-3.0-or-later
 repository-code: "https://github.com/Dizayer/heatsafe"
-identifiers:
-  - type: doi
-    value: 10.5281/zenodo.19643221
-    description: "Zenodo archive — all versions (concept DOI, carried over from Regul'Heat)"
 abstract: >-
   HeatSafe is an open-source heat-strain assessment tool for sedentary
   individuals, occupational workers, and athletes. It couples ISO 7243 WBGT
@@ -22,7 +18,7 @@ abstract: >-
   Heat Strain model for occupational work, and the JOS-3 17-segment model
   (Takahashi 2021) for a beta sport-screening mode. Every coefficient and
   validation limit traces to a primary source, and each mode states its
-  validated envelope. Previously released as Regul'Heat (v2.6.1).
+  validated envelope.
 keywords:
   - heat stress
   - thermoregulation

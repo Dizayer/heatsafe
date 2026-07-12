@@ -1,6 +1,6 @@
 # HeatSafe — Model Card
 
-*Last updated: 2026-07-06 · v3.0.0a0*
+*Last updated: 2026-07-12 · v1.0.0*
 
 HeatSafe estimates heat strain (core temperature over time, hydration, and heat-illness
 risk) for three populations. This card states, per mode, **what the model does, where it is
@@ -120,7 +120,7 @@ Capacity model (future work).
 - Clothing insulation and moisture transport are held constant over the session.
 - Predictions are **population averages within the stated envelope**, not individual guarantees.
 
-## Screening intervention & exposure layers (v3.0)
+## Screening intervention & exposure layers
 
 Applied around the validated engines (see SCIENCE_LOG §10). Each is bounded and conservative;
 none is a validated per-subject correction.
