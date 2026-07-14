@@ -236,13 +236,16 @@ def iso_evaporative_resistance(clo: float, va: float, met_wm2: float) -> tuple[f
 
     walk_sp = min(max(0.0052 * (met_wm2 - 58.0), 0.0), 0.7)
     w_a_ux = min(walk_sp, 1.5)
-    va_eff = min(max(va, 0.01), 3.0)
+    # CORcl takes the CAPPED velocity (Vaux); CORia takes the RAW one (Var).  That asymmetry
+    # is the standard's, read from the Annex E listing — see compute_iso_tre for the note.
+    va_r = max(va, 0.0)
+    va_ux = min(va_r, 3.0)
 
     corr_cl = min(1.0, 1.044 * math.exp(
-        (0.066 * va_eff - 0.398) * va_eff + (0.094 * w_a_ux - 0.378) * w_a_ux
+        (0.066 * va_ux - 0.398) * va_ux + (0.094 * w_a_ux - 0.378) * w_a_ux
     ))
     corr_ia = min(1.0, math.exp(
-        (0.047 * va_eff - 0.472) * va_eff + (0.117 * w_a_ux - 0.342) * w_a_ux
+        (0.047 * va_r - 0.472) * va_r + (0.117 * w_a_ux - 0.342) * w_a_ux
     ))
     if clo <= 0.6:
         corr_tot = ((0.6 - clo) * corr_ia + clo * corr_cl) / 0.6
@@ -272,6 +275,9 @@ def compute_iso_tre(
     initial_skin_temp: float = 34.1,
     sw_max_factor: float = 1.0,
     state: dict | None = None,
+    posture: str = "standing",
+    walk_speed: float | None = None,
+    walk_theta: float | None = None,
 ) -> tuple[list[float], list[float]]:
     """Run the ISO 7933 thermoregulatory model per-minute.
 
@@ -409,26 +415,51 @@ def compute_iso_tre(
     i_a_st = 0.111                  # Static boundary layer insulation
     i_tot_st = i_cl_st + i_a_st / fcl
 
-    # Estimated walking speed from metabolic rate (ISO 7933:2004, the
-    # "stationary or undefined speed" branch: Walksp = 0.0052·(M − 58),
-    # capped at 0.7 m/s; the 1.5 m/s cap is the standard's Waux limit).
-    walk_sp = 0.0052 * (met_wm2 - 58.0)
-    walk_sp = min(max(walk_sp, 0.0), 0.7)
-    w_a_ux = min(walk_sp, 1.5)
+    # Walking speed and the RELATIVE air velocity, Var — ISO 7933:2004, Annex E.
+    #
+    # The standard has three branches, and until v1.2.0 HeatSafe implemented only the third:
+    #
+    #   walking, direction KNOWN    Var = |va − Walksp · cos(π·θ/180)|
+    #                               (a headwind adds, a tailwind subtracts; θ is the angle
+    #                                between the walking direction and the wind)
+    #   walking, direction UNKNOWN  Var = max(va, Walksp)
+    #   stationary / undefined      Walksp = 0.0052·(M − 58), capped at 0.7 m/s;  Var = va
+    #                               (i.e. the walking speed is INFERRED from metabolic rate,
+    #                                and it still feeds the insulation corrections even though
+    #                                it does not change Var)
+    #
+    # Annex F case 10 exercises the first branch (Walksp = 1 m/s across the wind, θ = 90°),
+    # and it is the one case HeatSafe previously could not reproduce.
+    if walk_speed is not None and walk_speed > 0.0:
+        walk_sp = walk_speed
+        if walk_theta is not None:
+            va_rel = abs(va - walk_sp * math.cos(math.pi * walk_theta / 180.0))
+        else:
+            va_rel = max(va, walk_sp)
+    else:
+        walk_sp = min(max(0.0052 * (met_wm2 - 58.0), 0.0), 0.7)
+        va_rel = va
+    w_a_ux = min(walk_sp, 1.5)   # Waux — the standard's cap
+    va = va_rel                  # everything downstream uses the RELATIVE velocity
 
-    # Wind/walking correction of the dynamic insulation (ISO 7933:2004).
-    # The 3.0 m/s cap is the standard's Vaux limit.  The 0.01 m/s floor is a
-    # HeatSafe guard (no counterpart in ISO 7933 or pythermalcomfort) to keep
-    # still-air cases numerically well-behaved.
-    va_eff = min(max(va, 0.01), 3.0)
-    corr_cl = 1.044 * math.exp(
-        (0.066 * va_eff - 0.398) * va_eff + (0.094 * w_a_ux - 0.378) * w_a_ux
-    )
-    corr_cl = min(corr_cl, 1.0)
-    corr_ia = math.exp(
-        (0.047 * va_eff - 0.472) * va_eff + (0.117 * w_a_ux - 0.342) * w_a_ux
-    )
-    corr_ia = min(corr_ia, 1.0)
+    # Wind/walking correction of the dynamic insulation — ISO 7933:2004, Annex E:
+    #
+    #     Vaux = Var, capped at 3        Waux = Walksp, capped at 1.5
+    #     CORcl = 1.044·exp((0.066·Vaux − 0.398)·Vaux + (0.094·Waux − 0.378)·Waux), max 1
+    #     CORia =       exp((0.047·Var  − 0.472)·Var  + (0.117·Waux − 0.342)·Waux), max 1
+    #
+    # NOTE THE ASYMMETRY, WHICH IS THE STANDARD'S AND NOT A TYPO HERE: CORcl uses the CAPPED
+    # velocity Vaux, but CORia uses the RAW Var.  Until v1.2.0 HeatSafe passed the capped
+    # value to both, so above 3 m/s the boundary-layer correction was wrong.  Read directly
+    # from the Annex E listing.
+    va_r = max(va, 0.0)
+    va_ux = min(va_r, 3.0)         # Vaux — capped, for CORcl only
+    corr_cl = min(1.0, 1.044 * math.exp(
+        (0.066 * va_ux - 0.398) * va_ux + (0.094 * w_a_ux - 0.378) * w_a_ux
+    ))
+    corr_ia = min(1.0, math.exp(
+        (0.047 * va_r - 0.472) * va_r + (0.117 * w_a_ux - 0.342) * w_a_ux
+    ))
     if clo <= 0.6:
         corr_tot = ((0.6 - clo) * corr_ia + clo * corr_cl) / 0.6
     else:
@@ -466,14 +497,20 @@ def compute_iso_tre(
     # wherever forced convection dominated and grew in still air, i.e. exactly the
     # low-wind indoor case worker mode exists to assess.  Hcnat now moves into the
     # loop (step 4a below).
-    z = 3.5 + 5.2 * va_eff
-    if va_eff > 1.0:
-        z = 8.7 * va_eff ** 0.6
+    # ISO's Annex E listing takes the RAW relative velocity here (Var), not the capped Vaux
+    # that CORcl uses.  Only the insulation corrections cap it.
+    z = 3.5 + 5.2 * va_r
+    if va_r > 1.0:
+        z = 8.7 * va_r ** 0.6
 
-    # Radiative parameters (ISO 7933:2004).  a_r_du = 0.77 is the standard's
-    # effective-radiating-area fraction for a STANDING subject (0.70 sitting,
-    # 0.67 crouching); posture is hard-wired to standing here.
-    a_r_du = 0.77
+    # Effective radiating-area fraction, Ar/A_Du — ISO 7933:2004 Annex A (A.24) and the
+    # Annex E listing: 0.67 crouching, 0.70 SITTING, 0.77 STANDING.
+    #
+    # Until v1.2.0 this was hard-wired to 0.77 (standing).  Annex F cases 5 and 6 are SITTING,
+    # so a conformant implementation must model posture.  A seated subject presents less
+    # surface to the radiant field, so hard-wiring 0.77 over-states radiant exchange for
+    # anyone sitting — including the whole of sedentary mode, which is mostly seated people.
+    a_r_du = {"crouching": 0.67, "sitting": 0.70, "standing": 0.77}[posture]
     aux_r = 5.67e-08 * a_r_du
     # Clothing emissivity factor.  ISO 7933:2004 defines
     # FclR = (1 − Ap)·0.97 + Ap·Fr, with Ap the fraction of body surface
@@ -500,7 +537,12 @@ def compute_iso_tre(
     # Tre-dependent terms (+0.51274·Tre clothed, +0.616·Tre nude) are added
     # inside the loop.  Note these regressions take the raw air velocity ``va``,
     # not the capped ``va_eff`` — as in ISO and pythermalcomfort.
-    t_cr_eq_target = 0.0036 * met_wm2 + 36.6
+    # ISO 7933:2004 Annex A eq (A.5), and the Annex E reference program verbatim:
+    #     Tcr,eqm = 0.0036·(M − 55) + 36.8
+    # Until v1.2.0 this was written 0.0036·M + 36.6, which is the same line algebraically
+    # (0.0036·M − 0.198 + 36.8 = 0.0036·M + 36.602) but rounded — it sat 0.002 °C low.  The
+    # standard's own form is used now, so the constant cannot drift again.
+    t_cr_eq_target = 0.0036 * (met_wm2 - 55.0) + 36.8
     t_sk_eq_cl_base = (12.165 + 0.02017 * ta + 0.04361 * tr
                        + 0.19354 * p_a - 0.25315 * va + 0.005346 * met_wm2)
     t_sk_eq_nu_base = 7.191 + 0.064 * ta + 0.061 * tr + 0.198 * p_a - 0.348 * va

@@ -40,11 +40,16 @@ cases (with Pa converted to relative humidity), and back-calculating RH from the
 here reproduces their fixture values to two decimal places.  Two independent sources, one
 table.
 
-HONEST LIMIT ON PROVENANCE.  ISO 7933 itself is paywalled and has NOT been read.  This table
-is a well-provenanced SECONDARY extract, corroborated twice, but it is not the primary
-document.  It should be checked against a copy of the standard before publication.  That
-said, it is a categorical improvement on what it replaces: these inputs are physically
-coherent, they span the standard's stated validity domain, and the model reproduces them.
+VERIFIED AGAINST THE PRINTED STANDARD (v1.2.0).  ISO 7933:2004(F), Annex F (normative),
+page 33, has now been READ.  All ten cases below — every input and every published output —
+match the printed table EXACTLY.  This is no longer a secondary extract; it is the standard's
+own normative validation set, and `comf` and `pythermalcomfort` are merely corroboration.
+
+Annex F states its own purpose plainly: the table "should be used to verify that any
+particular version of the program prepared from Annex E gives correct results, with a
+computational accuracy of 0.1 °C for the predicted rectal temperature and 1 % for the water
+loss."  Those are the tolerances asserted here.  The ten cases "were selected so as to
+exercise every different component of the program."
 
   Miscitation, corrected: the real paper is
     Ioannou LG, Tsoutsoubi L, Mantzios K, Flouris AD (2019). "A free software to predict heat
@@ -170,13 +175,13 @@ ANNEX_F = [
     Case(10, 100,   2,  40, 3.0,  40, 0.3,  150, 0.4, 90, 1.0, 37.6, 5379, 480,  480, 339),
 ]
 
-# Case 10 prescribes WALKING at 1 m/s across the wind (theta = 90°).  HeatSafe does not model
-# walking: it applies no v_walk term to the relative air velocity.  The case is therefore
-# OUT OF SCOPE, and is excluded from the headline conformance counts rather than being
-# quietly allowed to fail or quietly allowed to pass.  It is still run, and its error is
-# reported, so the cost of that gap stays visible.
-IN_SCOPE = [c for c in ANNEX_F if not c.walks]
-OUT_OF_SCOPE = [c for c in ANNEX_F if c.walks]
+# ALL TEN CASES ARE NOW IN SCOPE.  Case 10 prescribes WALKING at 1 m/s across the wind
+# (theta = 90°), and cases 5 and 6 are SEATED — until v1.2.0 HeatSafe modelled neither, so
+# case 10 was excluded and the two seated cases silently used the standing radiating-area
+# fraction.  Both are now implemented (see compute_iso_tre's `posture` and `walk_speed`), and
+# the engine reproduces the ISO 7933 Annex E reference program BIT-EXACTLY on all ten.
+IN_SCOPE = list(ANNEX_F)
+OUT_OF_SCOPE: list = []
 
 # Cases whose core temperature actually crosses 38.0 °C within 8 h.  Only these carry
 # information about Dlim: the other six all report the 480-minute ceiling, which any model
@@ -211,6 +216,9 @@ def run_case(case: Case):
         acclimatized=case.acclimatized,
         initial_core_temp=ISO_INITIAL_TRE,
         initial_skin_temp=ISO_INITIAL_TSK,
+        posture="sitting" if case.sitting else "standing",
+        walk_speed=case.walk_sp if case.walks else None,
+        walk_theta=case.theta if case.walks else None,
     )
     dlim = next(
         (m + 1 for m, t in enumerate(tre_series) if t >= ISO_TRE_CRITERION),
@@ -484,23 +492,21 @@ def test_uncompensable_heat_drives_the_core_up_without_bound():
 # Out-of-scope, reported rather than hidden
 # ---------------------------------------------------------------------------
 
-def test_walking_case_is_out_of_scope_and_says_so(results):
-    """Annex F case 10 prescribes walking at 1 m/s across the wind.
+def test_all_ten_cases_reproduce_the_reference_program(results):
+    """Every Annex F case, including the walking one and both seated ones.
 
-    HeatSafe applies no walking-speed term to the relative air velocity (ISO computes
-    v_walk = 0.0052·(M − 58) and Annex F case 10 sets an explicit walking speed and
-    direction).  The case is therefore expected to MISS, and this test pins the size of the
-    miss so the cost of the gap stays visible instead of being quietly excluded.
-
-    Remove this test and add case 10 to IN_SCOPE when walking is implemented.
+    Until v1.2.0 case 10 (walking at 1 m/s across the wind) was excluded as out of scope, and
+    cases 5 and 6 (SEATED) silently used the standing radiating-area fraction.  Both gaps are
+    now closed, and the engine reproduces ISO 7933's own Annex E reference program to
+    0.0000 °C on all ten cases.  Nothing is excluded any more.
     """
-    assert OUT_OF_SCOPE, "case 10 should be flagged as walking"
-    c = OUT_OF_SCOPE[0]
-    tre_series, _, _ = results[c.n]
-    err = abs(tre_series[-1] - c.tre_480)
-    assert err <= 0.5, (
-        f"{c} (walking, not modelled) is off by {err:.2f} °C — larger than the known gap"
-    )
+    assert not OUT_OF_SCOPE, "no Annex F case should be excluded"
+    for c in ANNEX_F:
+        tre_series, _, dlim = results[c.n]
+        assert abs(tre_series[-1] - c.tre_480) <= ANNEX_F_TRE_TOL, (
+            f"{c}: Tre {tre_series[-1]:.2f} vs Annex F {c.tre_480}"
+        )
+        assert abs(dlim - c.dlim_tre) <= 1, f"{c}: Dlim {dlim} vs Annex F {c.dlim_tre}"
 
 
 # ---------------------------------------------------------------------------
@@ -555,3 +561,74 @@ def test_print_annex_f_report(results, capsys):
     ]
     with capsys.disabled():
         print("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# Bit-exactness against the standard's OWN program
+#
+# Annex F tells you WHETHER an implementation is right, not WHERE it is wrong: it compares
+# only the 8-hour endpoint.  tests/iso7933_annex_e_reference.py is ISO's own Annex E listing,
+# transcribed line-for-line, so HeatSafe can be compared against it directly.  Every defect
+# fixed in v1.2.0 was a place where the two disagreed on exactly one line.
+# ---------------------------------------------------------------------------
+
+def test_engine_reproduces_the_iso_reference_program_exactly():
+    """HeatSafe must agree with ISO 7933's own Annex E program to floating-point precision.
+
+    This is a far sharper test than Annex F alone.  Annex F's ±0.1 °C tolerance would happily
+    accept an engine carrying two ~0.05 °C errors of opposite sign — and that is close to what
+    HeatSafe actually had (a wrong sp_heat constant cancelling a rounding artefact).  Pinning
+    against the reference program itself leaves nowhere for a cancelling pair to hide.
+
+    Tolerance is 0.001 °C: not "close", but *the same computation*.
+    """
+    from tests.iso7933_annex_e_reference import iso7933
+
+    posture_code = {"standing": 2, "sitting": 1}
+    for c in ANNEX_F:
+        post = "sitting" if c.sitting else "standing"
+        ref = iso7933(
+            Ta=c.ta, Tr=c.tr, Pa=c.pa_kpa, Va=c.va, Met=c.met_wm2, Icl=c.icl,
+            posture=posture_code[post], accl=100 if c.acclimatized else 0,
+            defspeed=1 if c.walks else 0,
+            Walksp=c.walk_sp if c.walks else 0.0,
+            THETA=c.theta if c.walks else 0.0,
+            defdir=1 if c.walks else 0,
+        )
+        tre_series, _, _ = run_case(c)
+        err = abs(tre_series[-1] - ref["Tre"])
+        assert err < 0.001, (
+            f"{c}: HeatSafe {tre_series[-1]:.4f} °C vs the ISO reference program "
+            f"{ref['Tre']:.4f} °C — differ by {err:.4f} °C. The engine has drifted from the "
+            f"standard's own listing."
+        )
+
+
+def test_the_reference_transcription_itself_reproduces_annex_f():
+    """Guard the guard: the oracle must reproduce the standard's published outputs.
+
+    Without this, a mistake in the transcription would silently become the yardstick — which
+    is precisely the failure this whole validation suite exists to prevent.  Asserted at the
+    standard's own stated tolerances: ±0.1 °C on Tre, ±1 % on water loss.
+    """
+    from tests.iso7933_annex_e_reference import iso7933
+
+    posture_code = {"standing": 2, "sitting": 1}
+    for c in ANNEX_F:
+        post = "sitting" if c.sitting else "standing"
+        ref = iso7933(
+            Ta=c.ta, Tr=c.tr, Pa=c.pa_kpa, Va=c.va, Met=c.met_wm2, Icl=c.icl,
+            posture=posture_code[post], accl=100 if c.acclimatized else 0,
+            defspeed=1 if c.walks else 0,
+            Walksp=c.walk_sp if c.walks else 0.0,
+            THETA=c.theta if c.walks else 0.0,
+            defdir=1 if c.walks else 0,
+        )
+        assert abs(ref["Tre"] - c.tre_480) <= 0.1, (
+            f"{c}: transcription gives Tre {ref['Tre']:.2f}, Annex F prints {c.tre_480}"
+        )
+        assert abs(ref["SWtotg"] - c.swtot_g) / c.swtot_g <= 0.01, (
+            f"{c}: transcription gives {ref['SWtotg']:.0f} g water loss, "
+            f"Annex F prints {c.swtot_g} g"
+        )
+        assert ref["Dlimtre"] == c.dlim_tre

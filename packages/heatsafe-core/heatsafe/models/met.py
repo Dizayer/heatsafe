@@ -4,19 +4,35 @@ Metabolic rate module.
 PROVENANCE
 ----------
 MET tables (sedentary, worker, sport):
-  HeatSafe's own. NOT from ISO 8996:2021 "Table C.1 / Table C.2", which do not
-  contain what was claimed. ISO 8996 (Determination of metabolic rate) has no
-  activity x intensity MET grid in any edition and does not use MET units at all:
-    * Annex A — Table A.1: metabolic rate by occupation; Table A.2: five classes
-      (resting, low, moderate, high, very high), with example activities.
-    * Annex B — Table B.1/B.2/B.3: observation method (body segment and workload,
-      posture corrections, typical activities).
-    * Annex C — the HEART-RATE method. Table C.1 is the heart-rate-to-metabolic-
-      rate relationship tabulated by age (20-60 y) and body mass (50-90 kg).
-      It is not an activity table.
-  All ISO 8996 values are given in W or W·m^-2 (clause 4, "The units": "The
-  metabolic rate ... shall be expressed in watts").
-  The tables below are unvalidated HeatSafe choices; see the note on each.
+  HeatSafe's own, and unvalidated. See the note on each.
+
+  A CORRECTION TO THE v1.1.0 AUDIT (issued v1.2.0, after reading the printed standard).
+  The predecessor cited these tables to "ISO 8996 Table C.1 / Table C.2". The v1.1.0
+  audit checked ISO 8996, found its Annex C is the HEART-RATE method, and concluded the
+  tables "do not exist". That was half right and half wrong, and the wrong half matters:
+
+    * The citation IS wrong — but it names the wrong STANDARD, not a non-existent table.
+    * ISO 7933:2004 Annex C (informative, "Métabolisme énergétique") contains exactly
+      such tables, and they are numbered C.1, C.2 and C.3:
+        Table C.1 — metabolic rate class (W·m^-2) by activity type: rest 70, very light
+                    90, light 115, moderate 145, moderate-to-high 175, high 200,
+                    very high > 230.
+        Table C.2 — metabolic rate (W·m^-2) by body part involved x work intensity
+                    (two hands / one arm / two arms / whole body).
+        Table C.3 — metabolic rate (W·m^-2) for ~40 specific activities.
+    * So the predecessor almost certainly meant ISO 7933 Annex C and wrote ISO 8996.
+      A miscitation, not a fabrication. "The DOI does not resolve" proves the record is
+      wrong, not that the work does not exist — the same lesson as the Ioannou entry in
+      docs/REFERENCES.md §4.5.
+
+  This does NOT rehabilitate HeatSafe's tables. ISO 7933 Annex C is in W·m^-2 and is
+  organised by activity CLASS, not by an activity x light/moderate/heavy MET grid, so
+  the values below still do not come from it. They remain HeatSafe's own. But the tables
+  the predecessor was reaching for are real, and a future revision could adopt them
+  directly — Table C.1 in particular maps cleanly onto worker mode.
+
+  ISO 8996 itself, for the record: its values are given in W or W·m^-2 (clause 4, "The
+  units"), never in MET, and its Annex C really is the heart-rate method.
 
 MET -> W·m^-2 conversion (1 met = 58.2 W/m^2):
   ISO 7730:2005 / ASHRAE 55 metabolic-equivalent convention. Not ISO 8996's.

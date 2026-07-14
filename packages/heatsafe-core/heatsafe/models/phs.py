@@ -249,18 +249,34 @@ _DEHYDRATION_THRESHOLDS = {
 #     WHO/NIOSH's "terminate exposure even when monitored".  So the tool's first
 #     flag fired LATER than the only limit the standard actually publishes.
 #
-#   * The intuition that 38.0 °C is a "very safe" bar is wrong, and this is the
-#     counter-intuitive part.  Bernard et al. (2023), Physiol Rep 11(11):e15812,
-#     DOI 10.14814/phy2.15812, traced 38.0 °C to WHO TRS 412 (1969), where it was
-#     never a harm threshold — it was a stand-in for the upper limit of the
-#     PRESCRIPTIVE ZONE.  They then measured core temperature at the actual limit of
-#     compensability across >75 participants and ~670 trials: 37.38 ± 0.27 °C (light
-#     work), 37.66 ± 0.35 °C (moderate), 37.67–37.78 °C at 300–350 W.  Clothing had
-#     no effect; acclimatisation had no significant effect.  Their conclusion,
-#     verbatim: "a value of 38 °C cannot be used to judge whether an exposure is
-#     compensable or not."  38.0 °C is therefore ABOVE the strain seen at the limit
-#     of sustainable work.  It is not a safety margin — it is a low-resolution
-#     compensability proxy, and nothing sits just above it.
+#   * WHERE 38.0 °C ACTUALLY COMES FROM — confirmed from the printed standard.
+#     ISO 7933:2004 Annex B.6 states its own provenance outright, and it is not a
+#     physiological measurement: it quotes WHO Technical Report 412 (1969) —
+#       "Il est déconseillé que la température corporelle centrale dépasse 38 °C au
+#        cours d'une exposition quotidienne prolongée à un travail intense."
+#       [It is inadvisable for core body temperature to exceed 38 °C during prolonged
+#        daily exposure to heavy work.]
+#     This CONFIRMS Bernard et al. (2023), Physiol Rep 11(11):e15812, DOI
+#     10.14814/phy2.15812, who traced the number to exactly that 1969 report.  We cited
+#     Bernard for the provenance; the standard itself says the same thing.
+#
+#     ISO also states what the 38 °C criterion is FOR, and it is a POPULATION criterion,
+#     not an individual one.  Annex B.6: when the MEAN rectal temperature of a group of
+#     workers is 38 °C, the probability that a given individual reaches
+#         42.0 °C  is < 1e-7  (less than once in 40 years per 1 000 workers)
+#         39.2 °C  is < 1e-4  (less than one person at risk per 10 000 shifts)
+#     That is the real justification for 38.0, and it is a good one — but it applies to a
+#     GROUP MEAN.  HeatSafe predicts a single simulated subject, so it is using a
+#     population criterion as an individual one.  Disclosed, not hidden.
+#
+#   * The intuition that 38.0 °C is a "very safe" bar is nevertheless wrong.  Bernard et
+#     al. measured core temperature at the actual limit of compensability across >75
+#     participants and ~670 trials: 37.38 ± 0.27 °C (light work), 37.66 ± 0.35 °C
+#     (moderate), 37.67–37.78 °C at 300–350 W.  Clothing had no effect; acclimatisation
+#     had no significant effect.  Their conclusion, verbatim: "a value of 38 °C cannot be
+#     used to judge whether an exposure is compensable or not."  38.0 °C is therefore
+#     ABOVE the strain seen at the limit of sustainable work.  It is not a safety margin —
+#     it is a low-resolution compensability proxy, and nothing sits just above it.
 #
 # The v1.2.0 ladders, rung by rung:
 #
@@ -303,6 +319,21 @@ _DEHYDRATION_THRESHOLDS = {
 # population.get_initial_tre(), never from this table, and the two disagreed.
 # Both engines now start from that function's single sourced value (36.8 °C, the
 # ISO 7933:2004 and Gagge/Ji neutral core temperature).  Removed in v1.2.0.
+# Posture, for the ISO 7933 radiating-area fraction Ar/A_Du (Annex A eq (A.24) and the Annex E
+# listing: 0.67 crouching, 0.70 SITTING, 0.77 STANDING).
+#
+# Until v1.2.0 iso_tre.py hard-wired 0.77 (standing) for everyone.  Sedentary mode is, by
+# definition, mostly SEATED people — its own MET table is "Office work / Light domestic /
+# Standing" — so the standing fraction over-stated their radiant exchange.  Annex F cases 5
+# and 6 are seated, and a conformant implementation has to model this.
+#
+# Worker mode defaults to standing, which is right for the manual trades it covers.  Neither
+# is user-selectable yet; the default is the honest majority case for each mode.
+_MODE_POSTURE = {
+    "sedentary": "sitting",
+    "worker": "standing",
+}
+
 _MODE_CONFIG = {
     "sedentary": {
         "tre_thresholds": (38.0, 38.5, 39.0),   # caution / warning / danger
@@ -665,6 +696,7 @@ def compute_phs(
                     initial_skin_temp=cur_tsk,
                     sw_max_factor=swmax_factor,
                     state=iso_state,
+                    posture=_MODE_POSTURE[mode],
                 )
             else:
                 seg_tre, seg_tsk = compute_gagge(
@@ -700,6 +732,7 @@ def compute_phs(
                 initial_core_temp=initial_tre,
                 initial_skin_temp=initial_tsk,
                 sw_max_factor=swmax_factor,
+                posture=_MODE_POSTURE[mode],
             )
         else:
             tre_series, tsk_series = compute_gagge(
