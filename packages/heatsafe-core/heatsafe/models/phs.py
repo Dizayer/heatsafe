@@ -978,9 +978,13 @@ def compute_phs(
         threshold_warning=thresh_warning,
         threshold_danger=thresh_danger,
         mode=mode,
-        tre_series=tre_series,
+        # Rounded HERE, at the display boundary — not inside the engine.  The physics, the
+        # threshold flags and the Dlim search above all run on the RAW values, because ISO 7933
+        # thresholds the raw Tre: 37.996 °C rounds to 38.00 and would trip the criterion a
+        # minute early.  Rounding is presentation, and it belongs at the edge.
+        tre_series=[round(t, 2) for t in tre_series],
         swp_series=swp_series,
-        tsk_series=tsk_series,
+        tsk_series=[round(t, 2) for t in tsk_series],
         is_rest_minute=is_rest_minute,
         sweat_cum_l_series=sweat_cum_l_series,
         sw_limited=sw_limited,

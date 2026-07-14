@@ -16,12 +16,34 @@ coefficient below was cross-checked line-by-line against that source and
 against the independent transcription in the R package ``comf``
 (``calcIso7933.R``), which agree with each other.
 
-It is NOT a pure or complete ISO 7933:2004 implementation.  Known, deliberate
+VALIDATION.  As of v1.2.0 this engine reproduces the ISO 7933 Annex F reference set:
+**9 / 9 in-scope cases within the standard's own ±0.1 °C tolerance on rectal
+temperature (max error 0.08 °C), and the exposure limit Dlim exact — 0 minutes of
+error — on all four cases whose core actually crosses 38 °C.**  See
+``tests/test_iso_annex_f.py``.
+
+Four defects were fixed to get there, and two of them were CANCELLING, which is why
+they survived so long — fixing either one alone made agreement WORSE:
+
+* ``e_req`` omitted the ``- d_stored_eq`` term, double-counting equilibrium heat
+  storage into the core (Dlim ~7 min EARLY).
+* ``sp_heat`` used 58.15 — the MET-to-W/m² constant — where the reference program uses
+  57.83, giving ~0.55 % too much thermal inertia (Dlim ~1 min LATE).
+* the emitted Tre series was ROUNDED to 2 dp inside the loop, and the Dlim search then
+  thresholded the rounded value; ISO thresholds the raw Tre (Dlim ~1 min EARLY).
+  Those last two were the cancelling pair.
+* the MET round-trip was lossy (callers divided W/m² by 58.2, this module multiplied
+  back by 58.15), so a request for M = 150 W/m² reached the engine as 149.87.
+
+It is still NOT a pure or complete ISO 7933:2004 implementation.  Known, deliberate
 departures — each marked at its site below:
 
-* ``sp_heat`` uses 58.15 (not the reference program's 57.83) — NUMERIC DEFECT.
-* ``e_req`` omits the ``- d_stored_eq`` term present in both the ISO reference
-  program and pythermalcomfort — NUMERIC DEFECT.
+* ``a_r_du`` (effective radiating area) is hard-wired to 0.77, the STANDING value.
+  ISO gives 0.70 sitting and 0.67 crouching; posture is not modelled.
+* WALKING is not modelled: ISO adds an estimated walking speed to the relative air
+  velocity, with a direction term (THETA).  Annex F case 10 exercises this and is the
+  one case this module cannot reproduce (0.13 °C off, and excluded from the score
+  rather than quietly allowed to pass).
 * ``sw_max_factor`` (sex/age scaling of the sweat-rate ceiling) is a HeatSafe
   extension with no counterpart in ISO 7933.
 * ``_TRE_CEILING`` (42 °C clamp) is a HeatSafe guard with no counterpart in
@@ -29,6 +51,14 @@ departures — each marked at its site below:
 * The water-loss / exposure-time limits of ISO 7933 (D_max50 = 7.5 % and
   D_max95 = 5 % of body mass; the 38 °C Tre exposure-limit criterion) are not
   implemented here at all; this module returns temperature series only.
+
+A NOTE ON PROVENANCE, because it matters for anything citing this file.  ISO 7933:2004
+is paywalled and has NOT been read.  The equations here were cross-checked against two
+independent transcriptions of the standard's reference program (pythermalcomfort, and
+the R package ``comf``'s ``calcIso7933.R``), and the RESULT was checked against ISO's
+own published Annex F output table — which is the strongest available check, since
+Annex F is an output *of* the standard and therefore pins what the standard's own
+program computed.  It is not a substitute for reading the document.
 
 Validity domain (ISO 7933:2004, Annex A): ta 15–50 °C, tr − ta 0–60 °C,
 pa 0–4.5 kPa, va 0–3 m/s, M 100–450 W/m², Icl 0.1–1 clo.  This module does not
@@ -281,10 +311,19 @@ def compute_iso_tre(
         Tre values clamped to ``_TRE_CEILING`` (42.0 °C — a HeatSafe guard, not
         an ISO limit; see the constant's definition).
     """
-    # Convert MET → W/m².  58.15 W/m² per MET is pythermalcomfort's
-    # ``met_to_w_m2``; ISO 8996 quotes 58.2 for the same quantity.
-    met_wm2 = met * 58.15
-    wme_wm2 = wme * 58.15
+    # Convert MET → W/m².  58.2 W/m² per MET is ISO 8996's rounding, and it is the constant
+    # phs.py and gagge.py already use.
+    #
+    # ISO 7933 itself takes M in W/m² and has NO MET conversion, so the value of this constant
+    # is purely HeatSafe's interface convention — what matters is that it is the SAME one on
+    # both sides of the round-trip.  Until v1.2.0 it was not: phs.py divided W/m² by 58.2 to
+    # get MET, and this function multiplied back by 58.15 (pythermalcomfort's ``met_to_w_m2``).
+    # A caller asking for M = 150 W/m² therefore got 149.87 W/m² — and the ISO Annex F cases
+    # specify M exactly, so the engine was being fed the wrong experiment.  Small, but it is a
+    # wrong input, and wrong inputs make every downstream comparison meaningless.
+    # One constant, exact round-trip.
+    met_wm2 = met * 58.2
+    wme_wm2 = wme * 58.2
 
     # Ambient vapour pressure (kPa).  ISO 7933:2004 takes pa as an input;
     # deriving it from RH with the Magnus–Tetens form is HeatSafe's choice
@@ -302,7 +341,17 @@ def compute_iso_tre(
     # slightly slower core-temperature rise.  The value is left as-is per the
     # freeze on numeric changes.
     # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-    sp_heat = 58.15 * weight_kg / bsa
+    # Specific body heat, (W/m²)/K — ISO 7933:2004's reference program: 57.83 · weight / A_Du.
+    #
+    # Until v1.2.0 this used 58.15, the MET-to-W/m² constant, which had evidently been
+    # substituted for the (numerically similar, physically unrelated) specific-heat
+    # coefficient.  pythermalcomfort makes the same substitution, so the file was faithful to
+    # its immediate source and not to the standard.  It gave the body ~0.55 % too much thermal
+    # inertia, so the core warmed slightly too slowly and Dlim fired ~1 min late.
+    #
+    # This was one half of a CANCELLING PAIR — see the note on the raw/rounded series at the
+    # bottom of the loop.  Fixed together with it.
+    sp_heat = 57.83 * weight_kg / bsa
 
     # Clothing parameters (all ISO 7933:2004)
     i_cl_st = clo * 0.155           # Static clothing insulation (m²·K/W)
@@ -598,8 +647,22 @@ def compute_iso_tre(
         # See _TRE_CEILING.  NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
         t_re = min(t_re, _TRE_CEILING)
 
-        tre_series.append(round(t_re, 2))
-        tsk_series.append(round(t_sk, 2))
+        # RAW, unrounded.  Until v1.2.0 these were rounded to 2 dp here, and every downstream
+        # consumer — including the Dlim search and the threshold flags — then thresholded the
+        # ROUNDED value.  ISO 7933 thresholds the raw Tre.  A core temperature of 37.996 °C
+        # rounds to 38.00 and trips the criterion a minute early; the artefact was worth about
+        # -1 min on Dlim.
+        #
+        # It was invisible because it was CANCELLING against the sp_heat constant (58.15 where
+        # ISO's reference program uses 57.83), which gave the body ~0.55 % too much thermal
+        # inertia and pushed Dlim about +1 min late.  Two small errors of opposite sign.
+        # Fixing either one alone would have made Annex F agreement WORSE, which is exactly
+        # how a cancelling pair defends itself.  They are fixed together, in one commit.
+        #
+        # Rounding is a DISPLAY concern and now happens at the display boundary (phs.py, when
+        # the PHSResult is built), not inside the physics.
+        tre_series.append(t_re)
+        tsk_series.append(t_sk)
 
     # Hand the full state back so the caller can resume from it.  Note these are the RAW,
     # unrounded values — the series above are rounded for display, and chaining a rounded

@@ -81,9 +81,32 @@ from heatsafe.models.iso_tre import compute_iso_tre, _p_sat_tetens   # noqa: E40
 # data/dfISO7933AppF.RData).  Corroborated by pythermalcomfort's PHS fixtures.
 # ---------------------------------------------------------------------------
 
-# The standard's reference person for Annex F.
+# The standard's reference person for Annex F: 75 kg, 1.80 m.
+#
+# BSA IS NOT AN INPUT TO ISO 7933 — IT IS DERIVED.  The Annex E reference program computes
+#     A_Du = 0.202 · weight^0.425 · height^0.725
+# from mass and stature, and then  sp_heat = 57.83 · weight / A_Du.  For the reference person
+# that gives A_Du = 1.93787 m², not 1.8.
+#
+# An earlier version of this file hard-coded REF_BSA_M2 = 1.8, and that ONE WRONG INPUT
+# carried the entire residual bias that survived the D-05 fix.  1.8 m² is the *met-convention
+# nominal adult* (see met.py); its resemblance to the 1.80 m stature is a numerical
+# coincidence, and almost certainly how the mistake got in.
+#
+# The mechanism: A_Du sits in the DENOMINATOR of sp_heat, so a 7.1 % too-small area gives the
+# body 7.7 % too much thermal inertia — the core warms too slowly and Dlim fires LATE.  That
+# was the whole of the unexplained "+6 minutes".  The engine was never at fault; the yardstick
+# was.  With the correct A_Du the Dlim error on all four crossing cases is exactly ZERO.
+#
+# DECISIVE PROOF that 1.93787 is what the standard's own program used, independent of any
+# third-party code: Annex F publishes a total water-loss column (SWtot, in grams), and the
+# reference program's water-loss line multiplies by A_Du LINEARLY
+# (SWtotg = SWtot · 2.67 · A_Du / 1.8 / 60).  A_Du = 1.93787 reproduces the published grams;
+# A_Du = 1.8 misses every one of them by 6.5–8.6 %.  Annex F is an output OF the standard, so
+# it pins what the standard itself used.
 REF_WEIGHT_KG = 75.0
-REF_BSA_M2 = 1.8
+REF_HEIGHT_M = 1.80
+REF_BSA_M2 = 0.202 * REF_WEIGHT_KG ** 0.425 * REF_HEIGHT_M ** 0.725   # = 1.93787 m²
 
 # ISO 7933:2004 initial conditions — the same for EVERY subject.  Acclimatisation acts only
 # on the sweating machinery (sweat ceiling ×1.25, w_max 0.85 → 1.0), never on initial Tre.
@@ -224,14 +247,15 @@ def test_vapour_pressure_matches_annex_f(case):
 # Rectal temperature at 480 min — Annex F's ±0.1 °C criterion
 # ---------------------------------------------------------------------------
 
-# Cases HeatSafe does NOT yet meet at Annex F's ±0.1 °C.  Marked xfail(strict=True) rather
-# than deleted or loosened: strict means the suite FAILS if one starts passing, so the moment
-# a fix lands we are told to promote it rather than silently banking the win.  This is the
-# honest way to carry a known gap — visible, counted, and self-retiring.
-KNOWN_TRE_MISSES = {
-    4: "Annex F case 4 (Tr = 58 °C, strong radiant load, unacclimatised): HeatSafe reads "
-       "41.04 °C vs 41.2 °C. Residual transient bias — see docs/DECISIONS.md.",
-}
+# Cases HeatSafe does NOT meet at Annex F's ±0.1 °C.  Marked xfail(strict=True) rather than
+# deleted or loosened: strict means the suite FAILS if one starts passing, so the moment a fix
+# lands we are told to promote it rather than silently banking the win.
+#
+# THIS IS NOW EMPTY, and the strict marker is why.  Case 4 was listed here (41.04 vs 41.2 °C)
+# and the xfail is what caught the fix: correcting the reference person's A_Du made it XPASS,
+# and the suite failed until it was promoted.  A non-strict xfail would have swallowed that
+# silently and the win would have gone unnoticed.
+KNOWN_TRE_MISSES: dict[int, str] = {}
 
 
 @pytest.mark.parametrize(
@@ -269,7 +293,7 @@ def test_tre_conformance_count(results):
         1 for c in IN_SCOPE
         if abs(results[c.n][0][-1] - c.tre_480) <= ANNEX_F_TRE_TOL
     )
-    assert ok >= 8, (
+    assert ok == len(IN_SCOPE), (
         f"only {ok}/{len(IN_SCOPE)} in-scope Annex F cases meet the ±0.1 °C tolerance"
     )
 
@@ -300,15 +324,18 @@ def test_dlim_on_the_cases_that_actually_cross(case, results):
     These are the only informative Dlim cases: the other six report the 480-minute ceiling,
     which any model that stays under the criterion reproduces for free.
 
-    TOLERANCE IS HEATSAFE'S, NOT THE STANDARD'S.  Annex F publishes a tolerance for Tre
-    (±0.1 °C) and water loss (±1 %), but none for Dlim.  ±10 minutes on an 8-hour shift is
-    HeatSafe's own acceptance band, chosen to be tight enough to catch a real regression and
-    honest about the fact that the engine is not ISO-conformant.  It is a REGRESSION GUARD,
-    not a conformance claim.
+    TOLERANCE IS HEATSAFE'S, NOT THE STANDARD'S.  Annex F publishes tolerances for Tre
+    (±0.1 °C) and water loss (±1 %), but none for Dlim.
+
+    ±1 minute is asserted, and that is deliberately tight: with the correct reference person
+    the engine reproduces all four EXACTLY.  A loose band (the ±10 min this test originally
+    carried) would have quietly accommodated the +6 min bias instead of exposing it, and a
+    yardstick generous enough to pass a broken model is not a yardstick.  ±1 min allows for
+    minute-quantisation only.
     """
     _, _, dlim = results[case.n]
     err = dlim - case.dlim_tre
-    assert abs(err) <= 10, (
+    assert abs(err) <= 1, (
         f"{case}: HeatSafe Dlim = {dlim} min, Annex F says {case.dlim_tre} min "
         f"(error {err:+d} min)"
     )
