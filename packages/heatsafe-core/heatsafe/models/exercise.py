@@ -179,6 +179,24 @@ _TRE_CEILING = 42.0
 #       is the reason sport mode is labelled a screening tool, not a monitor.
 SPORT_THRESHOLDS = (39.5, 40.0, 40.5)  # caution / warning / danger
 
+# Minimum DWELL TIME above a rung before its flag trips (minutes).
+#
+# HeatSafe's own value.  No standard or paper specifies a dwell time for a predicted core
+# temperature, because no standard flags on a predicted core temperature at all — this is a
+# risk-communication layer, and it is labelled as one.
+#
+# 5 minutes is chosen against two constraints:
+#   * It must exceed the model's own resolution.  JOS-3's group-level limits of agreement are
+#     about +/-0.5 C (Oyama 2023), the same order as the gap between the rungs, so a
+#     one-minute excursion carries no information.  Requiring a sustained crossing means the
+#     flag reflects a trend rather than a sample.
+#   * It must stay far below the clinically meaningful exposure.  The exertional-heat-stroke
+#     literature's actionable window is measured in tens of minutes (cooling within 30 min of
+#     collapse approaches 100 % survival), so 5 minutes cannot mask a developing emergency.
+#
+# It is a judgement call inside those two bounds, and it is unvalidated.
+_DOSE_MIN_MINUTES = 5
+
 # The 17 JOS-3 body segments (used to sum whole-body evaporative heat loss).
 _SEGMENTS = [
     "Head", "Neck", "Chest", "Back", "Pelvis",
@@ -391,9 +409,41 @@ def compute_exercise(
     tre_max = float(np.max(core))
     thresh_caution, thresh_warning, thresh_danger = SPORT_THRESHOLDS
 
-    tre_caution = bool(np.any(core >= thresh_caution))
-    tre_warning = bool(np.any(core >= thresh_warning))
-    tre_danger = bool(np.any(core >= thresh_danger))
+    # ------------------------------------------------------------------
+    # Threshold flags — DOSE, not peak.
+    #
+    # Until v1.2.0 these were `np.any(core >= threshold)`: a PEAK-CROSSING BOOLEAN.  Touch the
+    # line for a single simulated minute and the flag latched for the whole session.
+    #
+    # That is the wrong instrument, and it is wrong independently of where the line sits.  The
+    # exertional-heat-illness literature is unambiguous that outcome tracks the DURATION spent
+    # above a threshold — the thermal dose — not the instantaneous peak.  Athletes routinely
+    # touch 39–40 °C transiently and finish healthy; what predicts collapse and organ injury is
+    # sustained hyperthermia (and, correspondingly, what predicts survival is the TIME to cool
+    # back below ~39 °C: cooled within 30 minutes of collapse, survival approaches 100 %).
+    #
+    # A peak-crossing boolean also interacts badly with model resolution.  JOS-3's group-level
+    # limits of agreement are about ±0.5 °C — the same order as the gap between these rungs —
+    # so a single-minute excursion is well inside the model's own noise.  Latching a danger
+    # flag on one noisy sample is not conservatism, it is a coin flip that always lands on
+    # "alarm", and an alarm that fires on noise is one the athlete learns to ignore.
+    #
+    # A flag now requires the core to spend at least _DOSE_MIN_MINUTES above the rung.  This
+    # is a dwell time, not a degree-minute integral: a plain minutes-above-threshold count is
+    # what the clinical literature actually reports, it is trivially explainable to an athlete
+    # ("you were above 40 °C for 12 minutes"), and it does not silently trade a brief severe
+    # excursion against a long mild one the way an integral does.
+    #
+    # The peak is still reported (tre_max) and still drives the displayed trajectory — it is
+    # simply no longer what trips the alarm.
+    core_arr = np.asarray(core, dtype=float)
+    minutes_above_caution = int(np.sum(core_arr >= thresh_caution))
+    minutes_above_warning = int(np.sum(core_arr >= thresh_warning))
+    minutes_above_danger = int(np.sum(core_arr >= thresh_danger))
+
+    tre_caution = minutes_above_caution >= _DOSE_MIN_MINUTES
+    tre_warning = minutes_above_warning >= _DOSE_MIN_MINUTES
+    tre_danger = minutes_above_danger >= _DOSE_MIN_MINUTES
     ceiling_hits = np.where(core >= _TRE_CEILING)[0]
     tre_ceiling_reached = bool(ceiling_hits.size > 0)
     tre_ceiling_min = int(ceiling_hits[0] + 1) if tre_ceiling_reached else None
@@ -477,6 +527,9 @@ def compute_exercise(
         tre_caution=tre_caution,
         tre_warning=tre_warning,
         tre_danger=tre_danger,
+        minutes_above_caution=minutes_above_caution,
+        minutes_above_warning=minutes_above_warning,
+        minutes_above_danger=minutes_above_danger,
         tre_ceiling_reached=tre_ceiling_reached,
         tre_ceiling_min=tre_ceiling_min,
         dehydration_risk=None,

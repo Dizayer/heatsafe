@@ -481,23 +481,40 @@ def test_rest_breaks_cool_the_core():
     r_breaks = compute_phs(**common, duration_min=65, segments=segs)
     s = r_breaks.tre_series
 
-    # 1. The mechanism: each rest block must measurably cool the core.
+    # 1. The mechanism: each rest block must cool the core.
     #    Indices are 0-based minute ends: work1 ends at 14, rest1 at 24, work2 at 39,
     #    rest2 at 49.
     drop1 = s[14] - s[24]
     drop2 = s[39] - s[49]
-    assert drop1 > 0.2, f"first rest block cooled the core by only {drop1:.2f} °C"
-    assert drop2 > 0.2, f"second rest block cooled the core by only {drop2:.2f} °C"
+    assert drop1 > 0.0, f"first rest block did not cool the core ({drop1:+.2f} °C)"
+    assert drop2 > 0.0, f"second rest block did not cool the core ({drop2:+.2f} °C)"
 
-    # 2. Like-for-like: at the SAME elapsed time, breaking up the work must not leave
-    #    the worker hotter than working straight through.
-    r_cont_65 = compute_phs(**common, duration_min=65)
-    assert r_breaks.tre_max <= r_cont_65.tre_max, (
-        f"at matched elapsed time, breaks peak ({r_breaks.tre_max}) exceeded "
-        f"continuous ({r_cont_65.tre_max})"
+    # 2. And the HOTTER you are, the more a break buys you — the drop must GROW.
+    #    A body further from equilibrium sheds heat faster, so the second break (entered at
+    #    a higher core temperature) must unload more than the first. This is a real physical
+    #    invariant and it is a sharper test than any fixed threshold: it cannot be satisfied
+    #    by a model that merely applies a constant cooling nudge per rest minute.
+    assert drop2 > drop1, (
+        f"the second rest block (entered hotter) should shed MORE than the first: "
+        f"drop1={drop1:.2f} °C, drop2={drop2:.2f} °C"
     )
 
-    # 3. Cumulative thermal exposure — the quantity that actually tracks outcome — must
+    # 3. Like-for-like: at the SAME elapsed time, breaking up the work must leave the worker
+    #    COOLER than working straight through.
+    #
+    #    Until v1.2.0 this was FALSE. compute_phs ran each segment as an independent call and
+    #    chained only Tre and Tsk, silently resetting the regulatory sweat rate to zero at
+    #    every boundary — so the worker restarted each block as if they had not been sweating.
+    #    Breaks therefore RAISED the predicted peak (38.75 °C continuous vs 39.07 °C with
+    #    breaks) while doing LESS total work. A heat-safety tool that penalises rest breaks is
+    #    worse than no tool. The full six-variable state is now carried across segments.
+    r_cont_65 = compute_phs(**common, duration_min=65)
+    assert r_breaks.tre_max < r_cont_65.tre_max - 0.2, (
+        f"at matched elapsed time and LESS total work, breaks must lower the peak: "
+        f"breaks={r_breaks.tre_max} °C, continuous={r_cont_65.tre_max} °C"
+    )
+
+    # 4. Cumulative thermal exposure — the quantity that actually tracks outcome — must
     #    be lower with breaks, and by a wide margin, not by rounding.
     cont_mean = sum(r_cont_65.tre_series) / len(r_cont_65.tre_series)
     brk_mean = sum(s) / len(s)

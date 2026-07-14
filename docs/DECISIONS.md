@@ -179,6 +179,106 @@ leap years, use 366."* Now `calendar.isleap`.
 
 ---
 
+
+## D-04 · Worker mode carried TWO different Emax values — **FIXED**
+
+`phs.py` computed evaporative capacity with the Gagge/ASHRAE two-node expression
+(`re_cl = 0.0168·Icl`, a coefficient with no identifiable source, and an air-layer term
+missing the clothing area factor).  It produced an Emax **17–40 % below** the value
+`iso_tre.py` — the engine that actually produces worker-mode core temperature — was using for
+the same air, the same clothing and the same person.
+
+So worker mode answered the same physical question two ways: the ISO Emax drove **Tre**, and
+the ASHRAE Emax drove **everything the user could see** — required wettedness, evaporative
+coverage, sweat volume, dehydration tier, and the water-loss limb of the exposure limit.  The
+safety-critical trajectory was right and the *displayed* strain was wrong, which is the worst
+way round for it to be.
+
+**Fixed:** ISO's `R_t,dyn` chain is extracted into `iso_tre.iso_evaporative_resistance()` and
+used by `phs.py`, `iso_tre.py` **and** `effort.py`.  Verified: the two Emax values now agree to
+a ratio of **1.000** across the Annex F conditions (was 0.60–0.83).
+
+**And fixing it exposed a live safety defect** — see the sweat ceiling below.
+
+## The sustainable-effort ceiling ignored the SWEAT ceiling — **FIXED** *(found by fixing D-04)*
+
+`effort.py` bounded evaporative cooling by `w_max · Emax` — what the **air** can absorb — and
+never by `SWmax`, what the **glands** can deliver.  While Emax was being under-computed by
+17–40 %, the omission was invisible.  Correcting D-04 raised Emax to its true ISO value and
+the gap became dangerous:
+
+> At 42 °C / 15 % RH (desert heat), Emax = **713 W/m²**.  The old ceiling promised
+> `0.85 × 713 = 606 W/m²` of evaporative cooling — which requires sweating at roughly
+> **2.4 L/h**.  Nobody sweats 2.4 L/h.  The model declared a 500 W/m² workload **compensable**.
+
+The ceiling is now `min(w_max · Emax, SWmax)`.  You cannot evaporate sweat you cannot secrete.
+The same case now demands a **41 % reduction**.  The bug was permissive in exactly the
+conditions — desert heat, high workload — where over-confidence kills.
+
+## Segment chaining reset the sweat rate to zero — **FIXED** *(found by fixing D-05)*
+
+`compute_phs` ran each work/rest segment as an independent call to `compute_iso_tre`, chaining
+only **Tre and Tsk**.  The PHS model has **six** state variables.  The other four were silently
+reset at every boundary — `t_cr` clobbered with the rectal temperature, `t_cr_eq` reset to it
+as well, the skin/core weighting snapped back to 0.3, and **regulatory sweating reset to zero**,
+so the worker began each new block as if they had not been sweating at all.
+
+**The consequence was perverse and safety-relevant: taking rest breaks could make the predicted
+peak core temperature HIGHER than working straight through, while doing LESS total work.**
+Measured: 39.07 °C with breaks vs 38.75 °C continuous.  A heat-safety tool that penalises rest
+breaks is worse than no tool.
+
+It was masked before v1.2.0 by the D-05 double-count, which pushed the other way — two wrongs
+partially cancelling.  `compute_iso_tre` now takes a `state` dict and carries all six.
+Breaks now *lower* the peak by 0.47 °C, and each break visibly unloads the core.
+
+## D-08 · PSI clamped at 10 — **FIXED**
+
+Moran (1998) does not cap the PSI.  The clamp meant the further past the scale a subject went,
+the more the index under-stated them — the error grew exactly where the danger did, and PSI 10
+and PSI 16 reported identical.  Upper cap removed; the floor at 0 stays (a negative strain
+index is meaningless).
+
+## D-14 · ISO's low-wind convective branch was dropped — **FIXED**
+
+ISO's forced-convection term is piecewise: `3.5 + 5.2·va` for va ≤ 1 m/s, `8.7·va^0.6` above.
+HeatSafe used the high-wind branch at *all* speeds, under-stating `hc` below ~0.85 m/s — and
+still air is the norm indoors, which is exactly where worker mode is used.  (The branches meet
+continuously at va = 1: 3.5 + 5.2 = 8.7.)
+
+## D-16 / D-17 · Clothing — **FIXED**
+
+* Default ensemble `icl` 0.5 → **0.36 clo** (ASHRAE 55 Table 5.2.2.2 / ISO 9920, "walking
+  shorts, short-sleeve shirt").  This is the DEFAULT, so the old value over-stated insulation —
+  and strain — for most assessments.
+* Impermeable `wbgt_addon` 12.0 → **10.0** (ISO 7243:2017 Table F.1, "vapour-barrier suit, no
+  hood").  12 is Table F.1's value for a barrier worn **over cloth coveralls** — HeatSafe was
+  applying the two-layer penalty to a one-layer garment.
+
+## Sport flagged on the PEAK, not the DOSE — **FIXED**
+
+Sport flags were `np.any(core >= threshold)` — a peak-crossing boolean.  One simulated minute
+at the line latched the alarm for the whole session.  **This was the wrong instrument
+independently of where the line sits**, and moving the thresholds (D-02) did not address it.
+
+The exertional-heat-illness literature is unambiguous that outcome tracks **time above a
+threshold**, not the instantaneous peak: athletes routinely touch 39–40 °C transiently and
+finish healthy, and what predicts survival after collapse is how fast they are cooled back
+down.  A one-minute excursion is also well inside JOS-3's own ±0.5 °C limits of agreement, so
+latching on it is alarming on noise.
+
+A flag now requires the core to hold above the rung for **≥ 5 minutes** (`_DOSE_MIN_MINUTES`,
+HeatSafe's own — chosen above the model's resolution and far below the clinically actionable
+window; unvalidated).  The dose is surfaced in all three modes, so the UI says *"peak 40.1 °C ·
+14 min above 39.5 °C"* instead of just *"danger"*.  A duration is actionable; a latched boolean
+is not.
+
+The ISO modes keep threshold-CROSSING flags, deliberately: ISO 7933's own criterion **is** a
+crossing (Dlim is the time Tre first reaches 38 °C), so requiring a dwell time there would
+depart from the standard being implemented.
+
+---
+
 # ⚠ STILL OPEN
 
 ## BLOCKING FOR PUBLICATION — the ISO validation benchmark is unverified

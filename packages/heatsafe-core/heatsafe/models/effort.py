@@ -114,7 +114,8 @@ from dataclasses import dataclass
 #          forced-convection branch is 3.5 + 5.2·va for va <= 1 m/s and 8.7·va^0.6 above;
 #          HeatSafe drops the low-wind branch, so hc is under-stated below ~0.85 m/s.
 #          This is D-14 and is still open — see docs/DECISIONS.md.
-from .phs import _LR, _hc, _hr, _pa, _psk_s
+from .iso_tre import iso_evaporative_resistance
+from .phs import _hc, _hr, _pa, _psk_s
 
 # Resting metabolic rate. 65 W/m² is the ISO 8996:2021 metabolic-rate class 0
 # ("resting"; tabulated as 65 W/m², range 55–70), which is ~1.1 MET on the ISO 8996
@@ -165,23 +166,48 @@ def sustainable_effort(
     # form phs.py uses, kept identical here for consistency). It is NOT ISO 7933:2004's
     # own clothing area factor, which is fcl = 1 + 0.3·Icl(clo). The 0.01/clo difference
     # is negligible but it is a difference, so it is stated rather than papered over.
-    fcl = 1.0 + 0.31 * icl
-    # Clothing evaporative resistance (m²·kPa/W). Source not identified. Inherited from
-    # the RegulHeat predecessor; provenance unverified. It is NOT the ISO 7933:2004
-    # evaporative resistance: PHS forms Rt,dyn = Itot,dyn / im,dyn / 16.7 from the
-    # static moisture-permeability index im,st = 0.38, which for intrinsic clothing
-    # insulation works out near 0.024 m²·kPa/W per clo, not 0.0168. A lower resistance
-    # means a HIGHER Emax and therefore a HIGHER (more permissive) ceiling. Value left
-    # exactly as inherited; identical to phs.py so the two stay self-consistent.
-    #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-    re_cl = 0.0168 * icl
+    # Evaporative resistance and clothing area factor — ISO 7933:2004, from the SAME shared
+    # function phs.py and iso_tre.py use.  This module MUST track them: its whole purpose is
+    # to invert the same heat balance, so if it kept its own clothing model it would become a
+    # third answer to the same question.  (D-04)
+    r_t_dyn, fcl = iso_evaporative_resistance(clo=icl, va=va, met_wm2=m_wm2)
 
     cr = hc * fcl * (tsk - ta) + _hr(tsk, tr) * fcl * (tsk - tr)  # signed dry exchange
-    emax = _LR * hc * (psk - pa) / (1.0 + re_cl * _LR * hc)      # may be ≤ 0 (supersaturated)
+    emax = (psk - pa) / r_t_dyn                                    # may be ≤ 0 (supersaturated)
     # Maximum skin wettedness — a genuine ISO 7933:2004 value (0.85 non-acclimatised,
     # 1.0 acclimatised), matching iso_tre.py and the pythermalcomfort PHS reference
     # implementation. This citation is real; it is the one thing here ISO 7933 does say.
     w_max = 1.0 if acclimatized else 0.85
+
+    # THE SWEAT CEILING (added v1.2.0).  Evaporative cooling is bounded by TWO independent
+    # limits, and the ceiling is whichever binds first:
+    #
+    #   1. what the AIR can absorb     ->  w_max · Emax
+    #   2. what the GLANDS can deliver ->  SWmax
+    #
+    # You cannot evaporate sweat you cannot secrete.  Until v1.2.0 this module applied only
+    # limit (1), and the omission was invisible while Emax was being under-computed by 17-40%
+    # (D-04).  Fixing D-04 raised Emax to its correct ISO value and immediately exposed the
+    # gap: in HOT DRY air the air's capacity becomes enormous (Emax > 700 W/m² at 42 °C /
+    # 15 % RH), so the model would happily promise ~600 W/m² of evaporative cooling — which
+    # requires sweating at roughly 2.4 L/h.  Nobody sweats 2.4 L/h.  The ceiling was
+    # physiologically impossible and therefore dangerously permissive in exactly the
+    # conditions (desert heat, high workload) where over-confidence kills.
+    #
+    # SWmax is ISO 7933:2004's rule, identical to the one in phs.py and iso_tre.py:
+    #     SWmax = (M − 32) × A_Du, bounded to [250, 400] W/m², ×1.25 if acclimatised.
+    # For any realistic working metabolic rate the bracket binds at 400 (500 acclimatised).
+    #
+    # NOTE this is a hard bound on SECRETION, so it bounds evaporation from above regardless
+    # of evaporative efficiency: actual evaporation is r·SW with r ≤ 1, so E ≤ SW ≤ SWmax.
+    # Using SWmax directly is therefore conservative in the correct direction — it cannot
+    # under-state the constraint.
+    sw_max = max(250.0, min((m_wm2 - 32.0) * bsa, 400.0))
+    if acclimatized:
+        sw_max = min(sw_max * 1.25, 500.0)
+
+    # The evaporative cooling actually available: the lesser of the two ceilings.
+    e_ceiling = min(w_max * max(emax, 0.0), sw_max)
 
     # Respiratory heat losses. These are the Fanger / ASHRAE respiratory terms used in
     # the PMV (ISO 7730) and Gagge two-node formulations:
@@ -228,7 +254,10 @@ def sustainable_effort(
     denom = 1.0 - k_cres - k_eres
     if denom < 0.1:      # unreachable inside the validity domain; guards the division
         denom = 0.1
-    m_sus = (w_max * max(emax, 0.0) + w_ext + cr) / denom
+    # `e_ceiling` = min(w_max·Emax, SWmax) — the lesser of what the air can absorb and what
+    # the sweat glands can deliver.  Using w_max·Emax alone here promised evaporative cooling
+    # that no human can physically sweat for, in hot dry air.  See `e_ceiling` above.
+    m_sus = (e_ceiling + w_ext + cr) / denom
 
     stop = emax <= 0.0 or m_sus <= _RESTING_M
     compensable = (not stop) and (m_wm2 <= m_sus)

@@ -112,7 +112,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from .gagge import compute_gagge, _TRE_CEILING
-from .iso_tre import compute_iso_tre
+from .iso_tre import compute_iso_tre, iso_evaporative_resistance
 from .population import get_swmax_adjusted, get_initial_tre
 
 
@@ -352,22 +352,25 @@ def _psk_s(tsk: float) -> float:
 
 
 def _hc(tsk: float, ta: float, va: float) -> float:
-    """Convective heat transfer coefficient (W/m²·K).
+    """Convective heat transfer coefficient (W/m²·K) — ISO 7933:2004.
 
-    Natural-convection term 2.38*|Tsk - Ta|^0.25 and forced-convection term
-    8.7*va^0.6, taking the larger: both are ISO 7933:2004 (they appear verbatim in
-    pythermalcomfort's ISO 7933:2004 branch as ``hc_dyn``).
+        Hc = max(Hc_natural, Hc_forced)
+        Hc_natural = 2.38 · |Tsk − Ta|^0.25
+        Hc_forced  = 3.5 + 5.2·va      (va ≤ 1 m/s)
+                     8.7 · va^0.6      (va > 1 m/s)
 
-    DEVIATION: ISO 7933:2004's forced-convection term is piecewise — 3.5 + 5.2*va for
-    va <= 1 m/s, and 8.7*va^0.6 only above 1 m/s.  HeatSafe uses the high-wind branch
-    at all wind speeds, which UNDER-states hc below ~0.85 m/s (e.g. at va = 0.5 m/s:
-    5.7 instead of 6.1 W/m²·K).  A lower hc lowers Emax as well as dry heat exchange,
-    so in still air the tool generally reports MORE strain than the standard would.
-    The formula is left exactly as it is.
-      NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+    The forced term is PIECEWISE, and until v1.2.0 HeatSafe used the high-wind branch at all
+    wind speeds — dropping ISO's low-wind branch entirely.  That under-stated hc below
+    ~0.85 m/s (at va = 0.5 m/s: 5.7 instead of 6.1 W/m²·K).  A lower hc lowers Emax as well as
+    dry heat exchange, so in still air the tool reported MORE strain than the standard would —
+    and still air is the norm indoors, which is exactly where worker mode is used.  (D-14)
+
+    The two branches meet at va = 1: 3.5 + 5.2 = 8.7 = 8.7·1^0.6.  The piecewise function is
+    continuous there, so this is a genuine two-regime correlation, not a patch.
     """
     natural = 2.38 * abs(tsk - ta) ** 0.25
-    forced = 8.7 * max(va, 0.01) ** 0.6
+    v = max(va, 0.01)
+    forced = (3.5 + 5.2 * v) if v <= 1.0 else (8.7 * v ** 0.6)
     return max(natural, forced)
 
 
@@ -482,6 +485,24 @@ class PHSResult:
     # hydration block above is None. UIs must branch on this rather than on `is None`.
     hydration_supported: bool = True
 
+    # THERMAL DOSE — minutes spent at or above each threshold.
+    #
+    # In sport mode these are what actually TRIP the flags (see exercise.py): a rung must be
+    # held for at least `_DOSE_MIN_MINUTES`, not merely touched.  The peak-crossing boolean
+    # they replaced would latch a danger flag on a single simulated minute — well inside
+    # JOS-3's own +/-0.5 C limits of agreement — and the exertional-heat-illness literature is
+    # clear that outcome tracks TIME ABOVE a threshold, not the instantaneous peak.
+    #
+    # Surfaced (not just used internally) so the UI can say "you were above 40 C for 12
+    # minutes" instead of only "danger".  A duration is actionable; a latched boolean is not.
+    #
+    # In the ISO modes these are reported for information; those flags remain threshold-
+    # crossing, because ISO 7933's own criterion is a crossing (Dlim is the time at which Tre
+    # first reaches 38 C) and changing that would depart from the standard.
+    minutes_above_caution: int = 0
+    minutes_above_warning: int = 0
+    minutes_above_danger: int = 0
+
     # True resting baseline core temperature (t=0), used for the sport strain index.
     baseline_tre: float | None = None
     # Set when the engine detects a physically out-of-range regime (e.g. sport in
@@ -538,27 +559,20 @@ def compute_phs(
     met_val = m / 58.2
     wme_met = w / 58.2
 
-    # Clothing area factor.  NOT ISO 9920:2007, which gives fcl = 1 + 0.28*Icl for Icl
-    # in clo.  The coefficient used here (0.31) is a rounding of the ISO 7933:2004 /
-    # ISO 11079 form fcl = 1 + 1.97*Icl,st with Icl,st in m²·K/W, i.e. 1 + 0.305*Icl[clo]
-    # (pythermalcomfort's ISO 7933:2004 branch rounds the same quantity to 0.30).
-    # Attribution corrected to ISO 7933:2004; the 0.31 is ~1.6% above the ISO slope and
-    # the value is left untouched.
-    #   NUMERIC DEFECT (minor) — see docs/DECISIONS.md (pending review).
-    fcl = 1.0 + 0.31 * icl
-
-    # Clothing evaporative resistance, m²·kPa/W.  Source not identified.  Inherited from
-    # the RegulHeat predecessor; provenance unverified.  It is NOT the ISO 7933:2004
-    # construction, which never isolates a clothing-only evaporative resistance: the
-    # standard forms a dynamic TOTAL evaporative resistance Rt,dyn = Itot,dyn / im,dyn /
-    # 16.7 from the total insulation and the dynamic permeability index.  The coefficient
-    # is consistent with the ASHRAE relation Re,cl = 0.155*Icl / (LR * i_cl) only if the
-    # clothing vapour-permeation efficiency i_cl is taken as ~0.56; ASHRAE's own default
-    # is i_cl = 0.45, which would give 0.0209*Icl.  As written, evaporative resistance is
-    # therefore lower (Emax higher, strain LOWER) than the ASHRAE default would give.
-    # Value left untouched.
-    #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-    re_cl = 0.0168 * icl  # m²·kPa/W
+    # Evaporative resistance and clothing area factor — ISO 7933:2004, via the SAME function
+    # iso_tre.py uses.  One clothing model, one evaporative capacity, one answer.  (D-04)
+    #
+    # This replaces two separate inherited expressions:
+    #   * fcl = 1 + 0.31*Icl        (0.31 was a rounding of ISO's 1 + 1.97*Icl,st; ISO's own
+    #                                clo-form slope is 0.30, so this ran ~1.6% high)
+    #   * re_cl = 0.0168*Icl        (source never identified; ISO does not isolate a
+    #                                clothing-only evaporative resistance at all — it forms a
+    #                                dynamic TOTAL resistance Rt,dyn from the total insulation
+    #                                and the dynamic permeability index)
+    # Together with an air-layer term that omitted fcl, they gave an Emax 17-40% below the one
+    # the Tre engine was using for the same person in the same air.  See
+    # `iso_evaporative_resistance` for the full account.
+    r_t_dyn, fcl = iso_evaporative_resistance(clo=icl, va=va, met_wm2=m)
 
     # Mean radiant temperature: prefer a directly-supplied MRT (assess() computes
     # it from air temp + solar, va-independent). Fall back to the ISO 7726 globe
@@ -610,6 +624,23 @@ def compute_phs(
         cur_tsk = 34.1 if use_iso_tre else 33.7
         duration_min = sum(s.duration_min for s in segments)
 
+        # FULL thermoregulatory state, carried across segment boundaries.
+        #
+        # Until v1.2.0 only Tre and Tsk were chained here, and each segment re-entered
+        # compute_iso_tre with everything else at its fresh-exposure defaults.  That silently
+        # reset FOUR more state variables at every boundary — most damagingly the regulatory
+        # sweat rate, which snapped back to zero, so the worker began each new work block as
+        # if they had not been sweating at all.
+        #
+        # The consequence was perverse: taking rest breaks could raise the predicted PEAK core
+        # temperature above working straight through, while doing LESS total work.  A
+        # heat-safety tool that penalises rest breaks is worse than no tool.  (The bug was
+        # hidden before v1.2.0 by the D-05 heat-storage double-count, which pushed the other
+        # way.  Fixing D-05 surfaced it — two wrongs had been partially cancelling.)
+        #
+        # ``compute_iso_tre`` now reads this dict in and writes it back out; see its docstring.
+        iso_state: dict = {}
+
         for seg in segments:
             if seg.is_rest:
                 seg_met = _REST_MET
@@ -633,6 +664,7 @@ def compute_phs(
                     initial_core_temp=cur_tre,
                     initial_skin_temp=cur_tsk,
                     sw_max_factor=swmax_factor,
+                    state=iso_state,
                 )
             else:
                 seg_tre, seg_tsk = compute_gagge(
@@ -699,6 +731,9 @@ def compute_phs(
     evap_coverage_series: list[float] = []
     total_sw_vol_l = 0.0
     tre_max = initial_tre
+    minutes_above_caution = 0
+    minutes_above_warning = 0
+    minutes_above_danger = 0
     tre_caution_flag = False
     tre_warning_flag = False
     tre_danger_flag = False
@@ -732,17 +767,22 @@ def compute_phs(
         hr_i = _hr(tsk_i, tr)
         cr_i = hc_i * fcl * (tsk_i - ta) + hr_i * fcl * (tsk_i - tr)
 
-        # Evaporative capacity.  This is the Gagge/ASHRAE two-node form, not the ISO one:
-        # it is algebraically (Psk,s - Pa) / (Re,cl + 1/(LR*hc)), whereas ISO 7933:2004
-        # writes Emax = (Psk,s - Pa) / Rt,dyn with Rt,dyn = Itot,dyn / im,dyn / 16.7.
-        # DEVIATION from BOTH: the air-layer term should be 1/(fcl*he) — the clothing area
-        # factor is missing here, so the air-layer resistance is over-stated for clothed
-        # subjects, Emax is under-stated, and the tool reports MORE strain than either
-        # formulation would.  Expression left exactly as it is.
-        #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+        # Evaporative capacity — ISO 7933:2004:  Emax = (Psk,s - Pa) / Rt,dyn
+        #
+        # Rt,dyn comes from `iso_evaporative_resistance`, the SAME function iso_tre.py uses.
+        # That is the point of the change: until v1.2.0 this line used the Gagge/ASHRAE
+        # two-node form with re_cl = 0.0168*Icl (a coefficient with no identifiable source)
+        # and with the clothing area factor missing from the air-layer term.  It produced an
+        # Emax 17-40% BELOW the one iso_tre.py was using for the same air, the same clothing
+        # and the same person.
+        #
+        # Worker mode therefore carried TWO DIFFERENT EVAPORATIVE CAPACITIES: the ISO one
+        # drove core temperature, and this ASHRAE one drove every number the user actually
+        # saw -- required wettedness, evaporative coverage, sweat volume, dehydration tier.
+        # The safety-critical trajectory was right and the displayed strain was wrong, which
+        # is the worst way round for it to be.  There is now one Emax.  (D-04)
         psk_s_i = _psk_s(tsk_i)
-        emax_i = _LR * hc_i * (psk_s_i - pa_val) / (1.0 + re_cl * _LR * hc_i)
-        emax_i = max(emax_i, 0.001)
+        emax_i = max((psk_s_i - pa_val) / r_t_dyn, 0.001)
 
         # Required evaporation for thermal balance
         ereq_i = m_i - w_i - cres_i - eres_i - cr_i
@@ -842,15 +882,27 @@ def compute_phs(
         swp_series.append(round(sw_eff_i, 1))
         sweat_cum_l_series.append(round(total_sw_vol_l, 4))
 
-        # Track peaks and thresholds
+        # Track peaks and thresholds.
+        #
+        # The FLAGS here remain threshold-CROSSING, unlike sport mode's dwell-time flags.  That
+        # is deliberate and it is not an inconsistency: ISO 7933's own criterion IS a crossing —
+        # Dlim is defined as the time at which Tre first reaches 38.0 °C — so making the ISO
+        # modes require a dwell time would depart from the standard they implement.  Sport mode
+        # has no standard behind it, so it is free to use the better instrument.
+        #
+        # The DOSE is counted regardless, and reported, because "you were above 38.5 °C for
+        # 40 minutes" is actionable information the crossing boolean throws away.
         if tre_i > tre_max:
             tre_max = tre_i
         if tre_i >= thresh_caution:
             tre_caution_flag = True
+            minutes_above_caution += 1
         if tre_i >= thresh_warning:
             tre_warning_flag = True
+            minutes_above_warning += 1
         if tre_i >= thresh_danger:
             tre_danger_flag = True
+            minutes_above_danger += 1
         if tre_i >= _TRE_CEILING and not tre_ceiling_reached:
             tre_ceiling_reached = True
             tre_ceiling_min = i + 1  # 1-indexed minute
@@ -907,6 +959,9 @@ def compute_phs(
         total_sw_vol_l=round(total_sw_vol_l, 2),
         fluid_intake_l=round(total_sw_vol_l * 0.8, 2),
         wreq_final=round(wreq_final, 3),
+        minutes_above_caution=minutes_above_caution,
+        minutes_above_warning=minutes_above_warning,
+        minutes_above_danger=minutes_above_danger,
         tre_caution=tre_caution_flag,
         tre_warning=tre_warning_flag,
         tre_danger=tre_danger_flag,

@@ -45,7 +45,7 @@ def test_rest_in_heat_barely_rises():
     assert not r.tre_danger
 
 
-def test_hard_exercise_in_heat_raises_core_and_flags():
+def test_hard_exercise_in_heat_raises_core():
     r = compute_exercise(
         m=400, ta=35, rh=50, va=1.0, tg=35, icl=0.3,
         weight_kg=72, bsa=1.9, duration_min=60, acclimatation="non",
@@ -54,12 +54,70 @@ def test_hard_exercise_in_heat_raises_core_and_flags():
     # Physiologically plausible hard-exercise-in-heat trajectory
     assert r.tre_final > r.tre_series[0]
     assert 38.5 <= r.tre_max <= 42.0
-    assert r.tre_caution is True
     # Sport mode reports no fluid loss (see exercise.py); the heat-shedding signal is
     # evaporative coverage, which must show a real shortfall under this load.
     assert r.total_sw_vol_l is None
     assert r.hydration_supported is False
     assert 0.0 <= r.evap_coverage_pct < 100.0
+
+
+def test_sport_flags_on_thermal_DOSE_not_on_a_single_peak():
+    """A brief touch of a threshold must NOT latch the flag; a sustained one must.
+
+    Until v1.2.0 sport flags were `np.any(core >= threshold)` — a PEAK-CROSSING BOOLEAN.
+    One simulated minute at the line latched the alarm for the whole session.
+
+    That is the wrong instrument, independently of where the line sits.  The
+    exertional-heat-illness literature is clear that outcome tracks TIME ABOVE a threshold,
+    not the instantaneous peak: athletes routinely touch 39–40 °C transiently and finish
+    healthy, and what predicts survival after collapse is how fast they are cooled back down.
+    A single-minute excursion is also well inside JOS-3's own ±0.5 °C limits of agreement, so
+    latching on it is alarming on noise.
+
+    A flag now requires the core to hold above the rung for at least `_DOSE_MIN_MINUTES`.
+    """
+    from heatsafe.models.exercise import _DOSE_MIN_MINUTES, SPORT_THRESHOLDS
+
+    caution = SPORT_THRESHOLDS[0]
+
+    # A load that peaks just past the caution rung and comes straight back.
+    brief = compute_exercise(
+        m=400, ta=35, rh=50, va=1.0, tg=35, icl=0.3,
+        weight_kg=72, bsa=1.9, duration_min=60, acclimatation="non",
+        sex="male", age=28, height_cm=178,
+    )
+    assert brief.tre_max >= caution, "test premise: this run must reach the caution rung"
+    assert brief.minutes_above_caution < _DOSE_MIN_MINUTES, (
+        "test premise: this run must only touch the rung briefly"
+    )
+    assert brief.tre_caution is False, (
+        f"peak {brief.tre_max} °C crossed the {caution} °C rung for only "
+        f"{brief.minutes_above_caution} min — that must not latch the alarm"
+    )
+
+    # A harder, longer load that sits above the rung must flag.
+    sustained = compute_exercise(
+        m=450, ta=38, rh=60, va=0.8, tg=40, icl=0.3,
+        weight_kg=72, bsa=1.9, duration_min=90, acclimatation="non",
+        sex="male", age=28, height_cm=178,
+    )
+    assert sustained.minutes_above_caution >= _DOSE_MIN_MINUTES
+    assert sustained.tre_caution is True, (
+        f"sustained {sustained.minutes_above_caution} min above {caution} °C must flag"
+    )
+
+    # And the dose is reported, so the UI can say "you were above X for N minutes" rather
+    # than only "danger" — a duration is actionable; a latched boolean is not.
+    assert sustained.minutes_above_caution >= sustained.minutes_above_warning
+    assert sustained.minutes_above_warning >= sustained.minutes_above_danger
+
+
+def test_sport_thermal_strain_index_in_range():
+    r = compute_exercise(
+        m=400, ta=35, rh=50, va=1.0, tg=35, icl=0.3,
+        weight_kg=72, bsa=1.9, duration_min=60, acclimatation="non",
+        sex="male", age=28, height_cm=178,
+    )
     tsi = sport_thermal_strain(r)
     assert 0.0 <= tsi <= 10.0
 

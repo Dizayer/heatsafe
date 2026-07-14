@@ -96,18 +96,21 @@ CLOTHING_TABLE: list[ClothingEnsemble] = [
         icl=0.3,
         wbgt_addon=0.0,
     ),
-    # HeatSafe's own values. NOT from ISO 7243:2017, which lists no such ensemble and
-    # would give a t-shirt-and-shorts ensemble a CAV of 0 (it is lighter than the
-    # work-clothes reference; ISO publishes no negative CAVs). Chosen as one step above
-    # the singlet baseline. Unvalidated.
-    #   NUMERIC DEFECT — icl = 0.5 clo is well above the published intrinsic insulation
-    #   of this ensemble (ASHRAE 55 Table 5.2.2.2 / ISO 9920: walking shorts +
-    #   short-sleeve shirt = 0.36 clo). This is also the default ensemble, so it is on
-    #   the path of most assessments. See docs/DECISIONS.md (pending review).
+    # icl = 0.36 clo — ASHRAE 55 Table 5.2.2.2 / ISO 9920: "walking shorts, short-sleeve
+    # shirt" = 0.36 clo.  A real, published value for exactly this ensemble.
+    #
+    # Until v1.2.0 this was 0.5 clo, HeatSafe's own, ~40 % above the published figure — and
+    # since this is the DEFAULT ensemble it was on the path of most assessments, over-stating
+    # insulation (and so strain) for the majority of users.  (D-16)
+    #
+    # wbgt_addon = 1.0 remains HeatSafe's own.  ISO 7243:2017's CAV table (Annex F, Table F.1)
+    # contains only occupational ensembles and is referenced to a work-clothes zero, whereas
+    # HeatSafe's zero is shorts+singlet; ISO publishes no negative CAVs, so a t-shirt cannot be
+    # read off it.  1.0 is one step above the singlet baseline.  Unvalidated.
     ClothingEnsemble(
         key="standard",
         label="Shorts + t-shirt (standard)",
-        icl=0.5,
+        icl=0.36,
         wbgt_addon=1.0,
     ),
     # HeatSafe's own values. Unvalidated.
@@ -145,18 +148,24 @@ CLOTHING_TABLE: list[ClothingEnsemble] = [
     ),
     # HeatSafe's own values, though this is the one row with a near-analogue in the
     # standard. Unvalidated.
-    #   NUMERIC DEFECT — wbgt_addon = 12.0 is ISO 7243:2017 Table F.1's value for
-    #   VAPOUR-BARRIER OVER CLOTH COVERALLS (i.e. a barrier layer worn on top of a full
-    #   second woven layer). A waterproof shell over athletic kit is the single-layer
-    #   case, for which Table F.1 gives 10 (without hood) or 11 (with hood). ISO's values
-    #   are additionally relative to the work-clothes zero, not to HeatSafe's singlet
-    #   zero, so they are not directly transferable in either direction.
-    #   icl = 1.2 clo has no source. See docs/DECISIONS.md (pending review).
+    # wbgt_addon = 10.0 — ISO 7243:2017 Table F.1, "vapour-barrier suit, no hood": 10.
+    #
+    # Until v1.2.0 this was 12.0, which is Table F.1's value for a VAPOUR BARRIER WORN OVER
+    # CLOTH COVERALLS — a barrier layer on top of a full second woven layer.  A waterproof
+    # shell over athletic kit is the SINGLE-layer case, which ISO puts at 10 (11 with a hood).
+    # HeatSafe was applying the two-layer penalty to a one-layer ensemble.  (D-17)
+    #
+    # Honest caveat, unchanged: ISO's CAVs are referenced to a work-clothes zero and HeatSafe's
+    # are referenced to a shorts+singlet zero, so they are not strictly transferable.  10 is
+    # ISO's number for the right GARMENT, carried across an imperfectly matched baseline —
+    # which is still a great deal better than ISO's number for the wrong garment.
+    #
+    # icl = 1.2 clo remains HeatSafe's own; no source identified.  Unvalidated.
     ClothingEnsemble(
         key="impermeable",
         label="Waterproof / impermeable shell",
         icl=1.2,
-        wbgt_addon=12.0,
+        wbgt_addon=10.0,
     ),
 ]
 

@@ -79,6 +79,12 @@ export interface Assessment {
     // Defined in every mode; monotone in heat stress. The primary heat-shedding signal.
     evap_coverage_pct: number;
     tre_caution: boolean; tre_warning: boolean; tre_danger: boolean;
+    // Thermal DOSE — minutes held at or above each threshold. In sport mode these are what
+    // actually trip the flags above (a rung must be sustained, not merely touched); in the
+    // ISO modes they are reported for information, because ISO 7933's own criterion is a
+    // crossing. Surfaced so the UI can say "above 40 °C for 12 minutes" rather than just
+    // "danger" — a duration is actionable, a latched boolean is not.
+    minutes_above_caution: number; minutes_above_warning: number; minutes_above_danger: number;
     tre_ceiling_reached: boolean; tre_ceiling_min: number | null;
     threshold_caution: number; threshold_warning: number; threshold_danger: number;
     sw_exceeds_max: boolean;

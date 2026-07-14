@@ -114,6 +114,74 @@ def _p_sat_tetens(t: float) -> float:
     return 0.6105 * math.exp(17.27 * t / (t + 237.3))
 
 
+def iso_evaporative_resistance(clo: float, va: float, met_wm2: float) -> tuple[float, float]:
+    """ISO 7933:2004 dynamic total evaporative resistance R_t,dyn (m²·kPa/W), and fcl.
+
+    THE SINGLE SOURCE OF TRUTH for evaporative capacity in HeatSafe.  ``Emax`` is then
+    ``(Psk − Pa) / R_t,dyn`` — the form ISO 7933:2004 uses, and the form BOTH engines now
+    use.  Exported so ``phs.py`` cannot drift from it.
+
+    ISO's chain, reproduced in order:
+        Icl,st  = clo · 0.155                      static clothing insulation (m²·K/W)
+        fcl     = 1 + 0.3·clo                      clothing area factor
+        Ia,st   = 0.111                            static boundary-layer insulation
+        Itot,st = Icl,st + Ia,st / fcl
+        Walksp  = 0.0052·(M − 58), capped 0.7 m/s  estimated walking speed
+        corr_*  = the standard's wind/walking corrections on the dynamic insulations
+        im,st   = 0.38                             static moisture-permeability index
+        corr_e  = (2.6·corr_tot − 6.5)·corr_tot + 4.9
+        im,dyn  = min(im,st · corr_e, 0.9)
+        Rt,dyn  = Itot,dyn / im,dyn / 16.7         (16.7 = ISO's Lewis relation)
+
+    WHY THIS FUNCTION EXISTS (D-04).  Until v1.2.0, ``phs.py`` computed evaporative capacity
+    with the Gagge/ASHRAE two-node expression instead:
+
+        Emax = LR·hc·(Psk − Pa) / (1 + re_cl·LR·hc),   re_cl = 0.0168·Icl
+
+    The 0.0168 coefficient had no identifiable source, and the air-layer term omitted the
+    clothing area factor.  The result was an Emax that ran **17–40 % below** the value
+    ``iso_tre.py`` — the engine that actually produces worker-mode core temperature — was
+    using for the same air, the same clothing and the same person.
+
+    Worker mode therefore carried TWO DIFFERENT EVAPORATIVE CAPACITIES: the ISO one drove
+    Tre, and the ASHRAE one drove every number shown to the user — required wettedness,
+    evaporative coverage, sweat volume, dehydration tier, and the water-loss limb of the
+    exposure limit.  The tool contradicted itself about the same physical question, and the
+    half the user could see was the wrong half.
+
+    (Core temperature was NOT affected — that comes wholly from ``iso_tre.py``, and it was
+    verified that scaling ``phs.py``'s old Emax by 10× left the Tre series bit-identical.
+    The defect was confined to the reported diagnostics, which is precisely what makes it
+    insidious: the displayed strain numbers were wrong while the safety-critical trajectory
+    was right.)
+    """
+    i_cl_st = clo * 0.155
+    fcl = 1.0 + 0.3 * clo
+    i_a_st = 0.111
+    i_tot_st = i_cl_st + i_a_st / fcl
+
+    walk_sp = min(max(0.0052 * (met_wm2 - 58.0), 0.0), 0.7)
+    w_a_ux = min(walk_sp, 1.5)
+    va_eff = min(max(va, 0.01), 3.0)
+
+    corr_cl = min(1.0, 1.044 * math.exp(
+        (0.066 * va_eff - 0.398) * va_eff + (0.094 * w_a_ux - 0.378) * w_a_ux
+    ))
+    corr_ia = min(1.0, math.exp(
+        (0.047 * va_eff - 0.472) * va_eff + (0.117 * w_a_ux - 0.342) * w_a_ux
+    ))
+    if clo <= 0.6:
+        corr_tot = ((0.6 - clo) * corr_ia + clo * corr_cl) / 0.6
+    else:
+        corr_tot = corr_cl
+
+    i_tot_dyn = i_tot_st * corr_tot
+    corr_e = (2.6 * corr_tot - 6.5) * corr_tot + 4.9
+    im_dyn = min(0.38 * corr_e, 0.9)
+    r_t_dyn = i_tot_dyn / im_dyn / 16.7
+    return r_t_dyn, fcl
+
+
 def compute_iso_tre(
     met: float,
     ta: float,
@@ -129,10 +197,41 @@ def compute_iso_tre(
     initial_core_temp: float = 37.0,
     initial_skin_temp: float = 34.1,
     sw_max_factor: float = 1.0,
+    state: dict | None = None,
 ) -> tuple[list[float], list[float]]:
     """Run the ISO 7933 thermoregulatory model per-minute.
 
     Parameters match ``compute_gagge()`` for drop-in substitution.
+
+    ``state`` — CARRYING THE MODEL'S FULL STATE ACROSS A SEGMENT BOUNDARY
+        The PHS model has SIX state variables that evolve minute to minute, not two.
+        Besides rectal (``t_re``) and skin (``t_sk``) temperature it carries:
+
+          * ``t_cr``          — CORE temperature.  This is NOT the same as rectal
+                                temperature: ISO couples them through a lag
+                                (Tre += (2·Tcr − 1.962·Tre − 1.31)/9).
+          * ``t_cr_eq``       — the equilibrium core temperature, which approaches
+                                0.0036·M + 36.6 with a 10-minute time constant.
+          * ``t_sk_t_cr_wg``  — the skin/core weighting, which sets how much stored heat
+                                lands in the core rather than the skin.
+          * ``sweat_rate``    — regulatory sweating, which itself has a 10-minute lag.
+
+        Pass a dict to have all six read in at the start and written back at the end, so a
+        caller running a work/rest schedule can chain segments without losing state.
+
+        WHY THIS EXISTS.  Until v1.2.0 ``compute_phs`` ran each work/rest segment as an
+        independent call, chaining ONLY t_re and t_sk.  The other four were silently reset at
+        every boundary: ``t_cr`` was clobbered with the rectal temperature, ``t_cr_eq`` was
+        reset to it as well, the weighting snapped back to 0.3 — and **sweating was reset to
+        zero, so the worker started each new block as if they had not been sweating at all.**
+
+        The effect was perverse and safety-relevant: taking REST BREAKS could make the
+        predicted peak core temperature HIGHER than working straight through, with less total
+        work done.  The bug was masked before v1.2.0 by the D-05 heat-storage double-count,
+        which happened to push the other way; fixing D-05 exposed it.
+
+        Omit ``state`` (the default) for a single continuous exposure — the ISO initial
+        conditions are then used, which is correct for a fresh exposure.
 
     Parameters
     ----------
@@ -313,15 +412,26 @@ def compute_iso_tre(
     const_t_eq = math.exp(-1.0 / 10.0)   # τ_cr_eq = 10 min
     const_sw = math.exp(-1.0 / 10.0)     # τ_sw = 10 min
 
-    # State variables.  ISO 7933:2004 initialises Tcr = Tre = 36.8 °C and
-    # Tsk = 34.1 °C; the skin/core weighting starts at 0.3 (ISO).  See the
-    # ``initial_core_temp`` note above for the 37.0 °C default deviation.
-    t_re = initial_core_temp
-    t_cr = initial_core_temp
-    t_sk = initial_skin_temp
-    t_cr_eq = initial_core_temp
-    t_sk_t_cr_wg = 0.3  # skin/core weighting fraction (ISO 7933:2004 initial value)
-    sweat_rate = 0.0     # regulatory sweat rate (W/m²)
+    # State variables.  ISO 7933:2004 initialises Tcr = Tre = 36.8 °C, Tsk = 34.1 °C, the
+    # skin/core weighting at 0.3, and regulatory sweating at 0.
+    #
+    # All SIX are resumable via ``state``: a caller chaining work/rest segments must carry
+    # them all, not just Tre and Tsk (see the ``state`` note in the docstring — resetting
+    # sweat_rate to 0 at every break is what let rest make the model HOTTER).
+    if state:
+        t_re = state.get("t_re", initial_core_temp)
+        t_cr = state.get("t_cr", initial_core_temp)
+        t_sk = state.get("t_sk", initial_skin_temp)
+        t_cr_eq = state.get("t_cr_eq", initial_core_temp)
+        t_sk_t_cr_wg = state.get("t_sk_t_cr_wg", 0.3)
+        sweat_rate = state.get("sweat_rate", 0.0)
+    else:
+        t_re = initial_core_temp
+        t_cr = initial_core_temp
+        t_sk = initial_skin_temp
+        t_cr_eq = initial_core_temp
+        t_sk_t_cr_wg = 0.3   # skin/core weighting fraction (ISO 7933:2004 initial value)
+        sweat_rate = 0.0     # regulatory sweat rate (W/m²)
 
     tre_series: list[float] = []
     tsk_series: list[float] = []
@@ -397,18 +507,24 @@ def compute_iso_tre(
         if e_max <= 0.0:
             e_max = 0.001
 
-        # Required evaporation for thermal balance.
-        # DIVERGENCE: ISO 7933:2004 and pythermalcomfort both compute
+        # Required evaporation for thermal balance — ISO 7933:2004:
+        #
         #   Ereq = M − dStoreq − W − Cres − Eres − Conv − Rad
-        # i.e. the equilibrium-core heat-storage term ``d_stored_eq`` is
-        # SUBTRACTED here.  This line omits it, so e_req (and hence the heat
-        # actually stored, since d_storage adds d_stored_eq back in below) runs
-        # high by ~d_stored_eq during the transient — the model warms the core
-        # faster than ISO does over the first ~30 min, and therefore reports
-        # MORE strain.  d_stored_eq → 0 at steady state, so long exposures are
-        # largely unaffected.  Left as-is per the freeze on numeric changes.
-        # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-        e_req = met_wm2 - wme_wm2 - c_res - e_res - convection - radiation
+        #
+        # The equilibrium-core heat-storage term ``d_stored_eq`` is SUBTRACTED.  Until
+        # v1.2.0 this line omitted it, so e_req ran high by ~d_stored_eq throughout the
+        # transient — and since ``d_storage`` adds d_stored_eq back in below, the term was
+        # effectively DOUBLE-COUNTED into the core.  The model warmed the core faster than
+        # ISO over roughly the first 30 minutes, i.e. it OVER-predicted strain in the
+        # transient.  d_stored_eq → 0 at steady state, so long exposures were largely
+        # unaffected, which is why the defect hid: the 8-hour endpoint looked fine.
+        #
+        # Measured against the genuine ISO 7933 Annex F table (see
+        # tests/test_iso_annex_f.py): the omission made HeatSafe flag Dlim_tre 5–9 minutes
+        # EARLY on every one of the four cases that cross 38 °C, and put 5/10 cases outside
+        # Annex F's own ±0.1 °C acceptance criterion.  Restoring the term takes that to
+        # 8/10 and removes the systematic early bias.
+        e_req = met_wm2 - d_stored_eq - wme_wm2 - c_res - e_res - convection - radiation
         w_req = e_req / e_max if e_max > 0.001 else 1.0
 
         # 6. Required sweat rate — ISO 7933:2004 (wreq ≥ 1.7 ⇒ SWreq = SWmax;
@@ -484,5 +600,14 @@ def compute_iso_tre(
 
         tre_series.append(round(t_re, 2))
         tsk_series.append(round(t_sk, 2))
+
+    # Hand the full state back so the caller can resume from it.  Note these are the RAW,
+    # unrounded values — the series above are rounded for display, and chaining a rounded
+    # value would inject a fresh quantisation error at every segment boundary.
+    if state is not None:
+        state.update(
+            t_re=t_re, t_cr=t_cr, t_sk=t_sk,
+            t_cr_eq=t_cr_eq, t_sk_t_cr_wg=t_sk_t_cr_wg, sweat_rate=sweat_rate,
+        )
 
     return tre_series, tsk_series

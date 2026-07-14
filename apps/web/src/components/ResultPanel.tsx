@@ -125,8 +125,17 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
         }}>
           <Signal name="Environment" sev={c.environment.severity}
             detail={`${c.environment.label} · WBGT ${u.fmtWbgt(a.wbgt_effective)}${u.tempU}`} />
+          {/* Core temp shows the DOSE (minutes held above the first threshold) when there is
+              one, not only the peak. A peak is a single sample — and in sport mode it no
+              longer even trips the flag, because time-above-threshold is what tracks outcome.
+              "peak 40.1 °C · 14 min above 39.5 °C" tells an athlete something they can act on;
+              a peak alone does not. Falls back to the peak when the dose is zero. */}
           <Signal name="Core temp" sev={c.core_temp.severity}
-            detail={`${SEV_LABELS[c.core_temp.severity]} · peak ${u.fmtTemp(c.core_temp.peak_c, 1)}${u.tempU}`} />
+            detail={
+              p.minutes_above_caution > 0
+                ? `${SEV_LABELS[c.core_temp.severity]} · peak ${u.fmtTemp(c.core_temp.peak_c, 1)}${u.tempU} · ${p.minutes_above_caution} min above ${u.fmtTemp(p.threshold_caution, 1)}${u.tempU}`
+                : `${SEV_LABELS[c.core_temp.severity]} · peak ${u.fmtTemp(c.core_temp.peak_c, 1)}${u.tempU}`
+            } />
           {/* Dehydration is a severity driver only where a validated sweat model backs it. */}
           {c.dehydration && (
             <Signal name="Dehydration" sev={c.dehydration.severity}
@@ -134,20 +143,15 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
           )}
         </div>
 
-        {/* Evaporative shortfall — the escalating signal. Explanatory, not a severity driver:
-            a coverage shortfall is *why* core temperature climbs, and the Core temp signal
-            already carries that consequence. Shown only when the environment is uncompensable,
-            so it appears exactly when it matters and stays quiet when it does not. */}
-        {cov.band !== 'compensable' && (
-          <div style={{
-            marginTop: 12, padding: '11px 13px', borderRadius: 9, fontSize: 13, lineHeight: 1.5,
-            background: cov.band === 'no_evaporative_cooling' ? 'var(--critical-weak)' : 'var(--warning-weak)',
-            color: cov.band === 'no_evaporative_cooling' ? 'var(--critical-ink)' : 'var(--warning-ink)',
-          }}>
-            <b>{cov.headline}</b>{' '}
-            <span style={{ fontWeight: 400 }}>{cov.detail}</span>
-          </div>
-        )}
+        {/* The evaporative-shortfall explainer used to sit HERE, between the three signals and
+            the environmental-screen footnote. It has moved down to just above Recommendations.
+
+            Reason: this card is the at-a-glance verdict — overall risk, then the three signals
+            that drive it, then the screen it was measured against. A five-line paragraph in the
+            middle of that pushed the footnote below the fold and made the header carry
+            explanation rather than result. The shortfall is a *mechanism* (it explains WHY core
+            temperature climbs), not a headline number, so it belongs next to the actions it
+            motivates. The Core temp signal above already carries its consequence. */}
 
         {a.overall.note && (
           <div style={{ marginTop: 12, padding: '9px 12px', background: 'var(--critical-weak)', color: 'var(--critical-ink)', borderRadius: 9, fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>
@@ -254,6 +258,24 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
             weigh yourself before and after, add what you drank, subtract what you passed —
             each 1&nbsp;kg lost ≈ 1&nbsp;L of sweat.
           </div>
+        </div>
+      )}
+
+      {/* Evaporative shortfall — WHY the core is climbing.
+          Moved here from the headline card in v1.2.0: it is a mechanism, not a result, so it
+          reads as the bridge between the numbers above and the actions below. Shown only when
+          the environment is uncompensable, so it appears exactly when it matters and stays
+          silent otherwise. It is explanatory, not a severity driver — the Core temp signal in
+          the headline already carries its consequence. */}
+      {cov.band !== 'compensable' && (
+        <div className="card" style={{
+          padding: '14px 16px', fontSize: 13.5, lineHeight: 1.5,
+          background: cov.band === 'no_evaporative_cooling' ? 'var(--critical-weak)' : 'var(--warning-weak)',
+          color: cov.band === 'no_evaporative_cooling' ? 'var(--critical-ink)' : 'var(--warning-ink)',
+          borderColor: 'currentColor',
+        }}>
+          <b>{cov.headline}</b>{' '}
+          <span style={{ fontWeight: 400 }}>{cov.detail}</span>
         </div>
       )}
 

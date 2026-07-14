@@ -58,7 +58,7 @@ from __future__ import annotations
 def physiological_strain_index(
     tc0: float, tc_t: float, hr0: float, hr_t: float
 ) -> float:
-    """Moran (1998) PSI (requires heart rate), clamped by HeatSafe to 0–10.
+    """Moran (1998) PSI (requires heart rate).  Floored at 0; NOT capped above.
 
     The two terms, and the constants 39.5 °C and 180 bpm, are exactly those of
     Moran DS, Shitzer A, Pandolf KB (1998), "A physiological strain index to
@@ -66,11 +66,18 @@ def physiological_strain_index(
     DOI 10.1152/ajpregu.1998.275.1.R129.  Moran's index is defined on rectal
     temperature; feeding it any other core-temperature site is an extrapolation.
 
-    The clamp to [0, 10] is HeatSafe's own and is NOT part of Moran (1998),
-    whose PSI is an unbounded expression that merely *usually* lands in 0–10;
-    PSI > 10 is attainable and is exactly the regime a safety tool cares about.
-    Clamping therefore hides the most extreme cases.
-      NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+    NO UPPER CLAMP (changed in v1.2.0).  Until v1.2.0 this was clamped to [0, 10].  That cap
+    was HeatSafe's own and is NOT part of Moran (1998): the PSI is an unbounded expression
+    that merely *usually* lands in 0–10 for the exposures Moran studied.  PSI > 10 is
+    perfectly attainable, and it is precisely the regime a heat-safety tool exists to detect.
+    Capping it meant that the further past the scale a subject went, the more the index
+    understated them — the error grew exactly where the danger did, and two subjects at PSI 10
+    and PSI 16 were reported as identical.  A ceiling that hides the worst cases is worse than
+    no index.  (D-08)
+
+    The lower bound at 0 is retained and is a different kind of thing: a NEGATIVE strain index
+    is meaningless (it would mean the subject is cooler and calmer than at baseline, which is
+    not "strain"), so 0 is a definitional floor rather than a truncation of real signal.
 
     This function is currently unreachable in HeatSafe (there is no HR input).
     It is retained for a future HR-enabled path and is unvalidated as used here.
@@ -84,7 +91,7 @@ def physiological_strain_index(
     """
     thermal = 5.0 * (tc_t - tc0) / (39.5 - tc0)
     cardio = 5.0 * (hr_t - hr0) / (180.0 - hr0)
-    return _clamp(thermal + cardio, 0.0, 10.0)
+    return max(0.0, thermal + cardio)
 
 
 def thermal_strain_index(tc0: float, tc_t: float) -> float:
