@@ -194,23 +194,38 @@ def test_swmax_age_above_80_raises():
 # Initial Tre
 # ---------------------------------------------------------------------------
 
-def test_initial_tre_default():
-    """Default initial Tre = 37.0°C for non-acclimatized."""
-    tre = get_initial_tre("male", 35, acclimatized=False, mode="worker")
-    assert tre == 37.0
+def test_initial_tre_is_the_neutral_core_temperature_in_both_modes():
+    """36.8 °C — the value BOTH of HeatSafe's engines get from their own sources.
+
+    ISO 7933:2004 (worker) initialises Tcr = Tre = 36.8 °C for every subject.  The Gagge
+    2-node model and the Ji et al. (2022) older-adult variant (sedentary) start
+    t_core = 36.8 °C.  The sources agree, so one value serves both modes.
+
+    Until v1.2.0 this returned 37.0 °C, minus 0.2 °C if acclimatised — both numbers the
+    predecessor project's own, credited to sources that contain neither.
+    """
+    assert get_initial_tre("worker") == 36.8
+    assert get_initial_tre("sedentary") == 36.8
 
 
-def test_initial_tre_acclimatized():
-    """Acclimatized → Tre = 36.8°C (−0.2°C)."""
-    tre = get_initial_tre("male", 35, acclimatized=True, mode="worker")
-    assert abs(tre - 36.8) < 0.01
+def test_initial_tre_carries_no_acclimatisation_offset():
+    """Acclimatisation must not appear in the signature at all.
+
+    In ISO 7933:2004 acclimatisation acts ONLY on the sweating machinery (sweat ceiling
+    ×1.25, w_max 0.85 → 1.0), which phs.py and iso_tre.py apply.  It applies no offset to
+    initial core temperature.  Passing it here is now a TypeError rather than a silent
+    0.2 °C bias, so the defect cannot be reintroduced by a caller.
+    """
+    import pytest
+    with pytest.raises(TypeError):
+        get_initial_tre("worker", acclimatized=True)   # type: ignore[call-arg]
 
 
-def test_initial_tre_same_for_both_sexes():
-    """No sex-based Tre adjustment (menstrual cycle not modelled)."""
-    tre_m = get_initial_tre("male", 35, acclimatized=False, mode="sedentary")
-    tre_f = get_initial_tre("female", 35, acclimatized=False, mode="sedentary")
-    assert tre_m == tre_f
+def test_initial_tre_rejects_unknown_mode():
+    """An unrecognised mode must fail loudly, not silently return a default."""
+    import pytest
+    with pytest.raises(ValueError):
+        get_initial_tre("sport")
 
 
 # ---------------------------------------------------------------------------

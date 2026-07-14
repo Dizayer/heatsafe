@@ -73,9 +73,28 @@ CONCLUSION:
 
 References:
     ISO 7933:2004 Annex F
-    Ioannou LG et al. (2019). Int J Environ Res Public Health. 16:4103.
+    Ioannou LG, Tsoutsoubi L, Mantzios K, Flouris AD (2019). "A free software to predict
+        heat strain according to the ISO 7933:2018." Ind Health 57(6):711-720.
+        DOI 10.2486/indhealth.2018-0216  (PMID 30918161; verified against PubMed)
+        CITATION CORRECTED in v1.2.0. This module previously cited this work as
+        "Int J Environ Res Public Health. 16:4103" — wrong journal, wrong volume, wrong
+        pages. The paper is real and it does simulate the five Annex F scenarios (it
+        validates the FAME Lab PHS Calculator against the ISO reference code), but the
+        record pointing at it was not.
     Malchaire J et al. (2001). Ann Occup Hyg. 45(2):123-135.
+        DOI 10.1016/S0003-4878(00)00030-2
     Havenith G (2001). J Appl Physiol. 90(5):1943-1954.
+
+UNVERIFIED — READ BEFORE CITING THIS MODULE'S RESULTS.
+    The Dlim reference values in ``_ISO_REFERENCE`` below have NOT been checked against
+    the primary source. They were inherited from the RegulHeat predecessor under the
+    miscitation above; the corrected paper's tables could not be read from its
+    open-access full text, and ISO 7933:2004 Annex F itself is paywalled. Until someone
+    opens Annex F and confirms them, the "ISO" column in the comparison table is an
+    UNVERIFIED CLAIM, and the deltas computed against it are meaningless as validation.
+    The model's OWN outputs (the "Ours" column) are of course real.
+    Do not put this table in a paper until the reference column is confirmed.
+      See docs/DECISIONS.md.
 """
 
 import sys
@@ -255,10 +274,19 @@ def test_iso_scenario_1_low_m_safe_core_temp():
     # Body must evaporate to maintain balance — Ereq should be positive
     assert r1.ereq > 0, f"Ereq at minute 1 should be positive, got {r1.ereq:.1f} W/m²"
 
-    # wreq should be moderate (not fully saturated at low M)
-    assert 0.5 <= r1.wreq_final <= 1.0, (
-        f"wreq should be 0.5–1.0 at moderate heat/low M, got {r1.wreq_final:.3f}"
+    # wreq is the REQUIRED skin wettedness, Ereq/Emax, and ISO does not bound it at 1.0
+    # — wreq > 1 is precisely how the standard expresses an uncompensable environment
+    # (the balance demands more than a fully wet skin, which is impossible, so heat is
+    # stored).  Until v1.2.0 phs.py clamped it to [0, 1] and this assertion tested the
+    # clamp rather than the physics.  Scenario 1 is warm and lightly clothed but the air
+    # is humid, so a required wettedness slightly above 1 is the honest answer; what
+    # matters is that the environment is only marginally uncompensable and the core
+    # therefore stays safe for the full 8 h, which the Dlim assertion above confirms.
+    assert 0.5 <= r1.wreq_final <= 1.5, (
+        f"wreq should be moderate at low M, got {r1.wreq_final:.3f}"
     )
+    # The ACHIEVED wettedness is what is capped; evaporative coverage reports it.
+    assert 0.0 < r1.evap_coverage_pct <= 100.0
 
 
 # ---------------------------------------------------------------------------
@@ -404,11 +432,26 @@ def test_iso_scenario_5_heavy_clothing_reduces_emax():
         f"ISO references these same conditions — evaporative resistance is correctly captured."
     )
 
-    # At M=300 W/m² with heavy clothing, body is fully saturated (wreq=1.0)
-    assert r1_s5.wreq_final == 1.0, (
-        f"Scenario 5: wreq should be 1.0 (fully saturated) at M=300 W/m², Icl=1.0, "
+    # At M=300 W/m² in heavy clothing the environment is deeply UNCOMPENSABLE: the heat
+    # balance requires a skin wettedness far above 1.0, which is physically unattainable,
+    # so the excess is stored as heat instead of being evaporated away.
+    #
+    # This assertion used to read `wreq_final == 1.0` and called that "fully saturated".
+    # It was not measuring saturation — it was measuring phs.py's clamp, which pinned
+    # every uncompensable case to exactly 1.0 and so erased the distinction between
+    # "just barely saturated" and "needs 3.7x more evaporation than the air can take".
+    # With the clamp removed, the severity is visible.
+    assert r1_s5.wreq_final > 1.0, (
+        f"Scenario 5: heavy clothing at M=300 W/m² must be uncompensable (wreq > 1), "
         f"got {r1_s5.wreq_final:.3f}"
     )
+    # And it must be MORE uncompensable than the same conditions in light clothing.
+    assert r1_s5.wreq_final > r1_s4.wreq_final, (
+        f"Scenario 5 (Icl=1.0, wreq={r1_s5.wreq_final:.2f}) should demand more wettedness "
+        f"than Scenario 4 (Icl=0.5, wreq={r1_s4.wreq_final:.2f})"
+    )
+    # Evaporative coverage is the bounded, reportable form of the same fact.
+    assert r1_s5.evap_coverage_pct < r1_s4.evap_coverage_pct
 
     # Ereq(S5) should be higher than Ereq(S4) — more evaporation required with thick clothing
     assert r1_s5.ereq >= r1_s4.ereq, (

@@ -813,20 +813,45 @@ classification**. **ISO 8996 publishes no MET values in any edition** — it wor
   rather than *sources* a value, and **ISO 7730:2005 Annex B / ASHRAE 55** cited for the
   1 MET = 58.2 W·m⁻² convention (which is theirs, not ISO 8996's).
 
-### 4.5 "Ioannou LG et al. (2019), J Therm Biol 82:220–229" — DOES NOT EXIST
+### 4.5 "Ioannou LG et al. (2019)" — TWO WRONG RECORDS, BUT THE PAPER IS REAL
 
-> **False record:** *Ioannou LG et al. (2019). J Therm Biol 82:220–229.*
-> **A second fabricated variant also circulated in the predecessor repo:** *Int J Environ Res Public
-> Health 16:4103.*
+> **CORRECTION TO THE v1.1.0 AUDIT (issued v1.2.0).** The v1.1.0 audit classified
+> *Ioannou et al. (2019)* as **FABRICATED** and substituted a 2022 paper in its place.
+> **That was a false negative, and this entry is the correction.** The audit checked the two
+> journal records it found in the source — *J Therm Biol* 82:220–229 and *Int J Environ Res
+> Public Health* 16:4103 — established that neither resolves, and wrongly concluded that no
+> such paper existed. It does. Both records were simply pointing at the wrong journal.
 
-- **Claimed to support:** heat-strain indicators in `models/iso_tre.py`.
-- **Replaced by:** the **real** paper — **Ioannou LG, Tsoutsoubi L, Mantzios K, Vliora M, Nintou E,
-  Piil JF, et al. (2022), "Indicators to assess physiological heat strain — Part 3: Multi-country field
-  evaluation and consensus recommendations", *Temperature* 9(3):274–291,
-  DOI 10.1080/23328940.2022.2044739.** DOI resolved and matched.
-- **But note:** **nothing in `models/iso_tre.py` actually derives from it.** The real citation is
-  recorded so the fabrication is traceable, and the module states plainly that it takes no value from
-  the paper. It is **not** listed in §2 as a supporting reference, because it supports nothing.
+> **False records (two variants, both in the predecessor repo):**
+> *Ioannou LG et al. (2019). J Therm Biol 82:220–229.*
+> *Ioannou LG et al. (2019). Int J Environ Res Public Health 16:4103.*
+
+- **The real paper:** **Ioannou LG, Tsoutsoubi L, Mantzios K, Flouris AD (2019). "A free
+  software to predict heat strain according to the ISO 7933:2018." *Ind Health* 57(6):711–720.
+  DOI 10.2486/indhealth.2018-0216** (PMID 30918161; verified against PubMed, open access).
+- **What it actually is:** the FAME Lab PHS Calculator paper. It implements ISO 7933's PHS
+  model and validates it against the ISO reference code, explicitly *"simulating five different
+  scenarios … as described in the Annex F of ISO 7933"*. So it is a **plausible** source for an
+  Annex F comparison — which is what it was cited for — and the v1.1.0 audit was wrong to
+  dismiss it.
+- **What is STILL unverified:** whether its tables actually contain the five Dlim reference
+  values HeatSafe reproduces in `tests/test_iso_validation.py` (`_ISO_REFERENCE`). The tables
+  could not be read from the PMC full text, and ISO 7933:2004 Annex F itself is paywalled.
+  **Those five reference values therefore remain UNVERIFIED**, and every Δ computed against
+  them is a delta against an unconfirmed benchmark. This is a **blocking item before
+  publication** — see `docs/DECISIONS.md`.
+- **A separate claim that WAS fabricated** and is not rehabilitated by any of the above: the
+  assertion that Ioannou 2019 "documented systematic PHSFL recovery-phase errors", used in
+  `models/iso_tre.py` and `SCIENCE_LOG` §1.1 to justify HeatSafe's segment-chaining design.
+  The real 2019 paper does discuss a known error when a work period is followed by a cooler
+  period, but it attributes that to the ISO/DIS 7933:2018 code itself, not to PHSFL, and
+  HeatSafe's design rationale is not derived from it. The design stands on its own structure;
+  no source is claimed for it.
+
+**Lesson recorded deliberately.** "The DOI does not resolve" proves the *record* is wrong. It
+does not prove the *work* does not exist. The v1.1.0 audit conflated the two, and in doing so
+discarded a real and relevant citation. A wrong citation and a fabricated one are different
+defects and deserve different verdicts.
 
 ### 4.6 Michalsky (1988) as the solar-position algorithm — FALSE ATTRIBUTION
 

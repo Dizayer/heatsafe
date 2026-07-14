@@ -152,10 +152,36 @@ def test_phs_tre_rises_in_heat():
     assert r.tre_final > 37.0, f"Tre should rise above 37°C, got {r.tre_final}"
 
 
-def test_phs_wreq_bounded():
-    """Skin wettedness wreq is always in [0, 1]."""
+def test_phs_wreq_is_unbounded_above_but_never_negative():
+    """wreq is the REQUIRED wettedness (Ereq/Emax) and ISO does not cap it at 1.0.
+
+    wreq > 1 is exactly how ISO 7933:2004 expresses an uncompensable environment: the
+    heat balance demands more than a fully-wet skin, which cannot happen, so the surplus
+    is stored as heat instead.  Until v1.2.0 phs.py clamped wreq to [0, 1] and this test
+    asserted the clamp.  The clamp had two live consequences: it made ISO's
+    1 < wreq < 1.7 sweat regime unreachable dead code, and it silently disabled the
+    high-wettedness warning for ACCLIMATISED users, whose w_max is exactly 1.0 — a value
+    a clamped wreq can never exceed.
+
+    The ACHIEVED wettedness is the quantity that IS bounded; ``evap_coverage_pct``
+    reports it, and is asserted in range below.
+    """
     r = _run_worker()
-    assert 0.0 <= r.wreq_final <= 1.0
+    assert r.wreq_final >= 0.0
+    assert 0.0 <= r.evap_coverage_pct <= 100.0
+
+
+def test_phs_uncompensable_conditions_push_wreq_above_one():
+    """A genuinely uncompensable environment must report wreq > 1, not a clamped 1.0."""
+    r = compute_phs(
+        m=6.0 * 58.2, ta=40.0, rh=90.0, va=0.2, tg=45.0,
+        icl=1.0, weight_kg=80.0, bsa=1.95, duration_min=30,
+        acclimatation="non", mode="worker",
+    )
+    assert r.wreq_final > 1.0, (
+        f"40 °C / 90 % RH / heavy clothing must be uncompensable, got wreq={r.wreq_final}"
+    )
+    assert r.evap_coverage_pct < 100.0
 
 
 def test_phs_sweat_volume_positive():
@@ -193,20 +219,56 @@ def test_phs_higher_met_higher_tre():
     )
 
 
-def test_phs_acclimatized_lower_initial_tre():
-    """
-    Full acclimatation → initial Tre = 36.8°C (vs 37.0 for non-acclimatized, worker mode).
-    After 1 min in neutral conditions the acclimatized should have lower Tre.
+def test_acclimatation_does_not_move_the_starting_core_temperature():
+    """Acclimatisation must act on SWEATING, not on the initial core temperature.
+
+    In ISO 7933:2004 acclimatisation raises the sweat ceiling (×1.25) and lifts maximum
+    skin wettedness (w_max 0.85 → 1.0).  It applies no offset whatsoever to initial Tcr
+    or Tre — the standard starts every subject at 36.8 °C.
+
+    Until v1.2.0 HeatSafe started non-acclimatised subjects at 37.0 °C and acclimatised
+    ones at 36.8 °C, and this test asserted the resulting gap.  Both numbers were the
+    predecessor project's own; the baseline was credited to "ISO 7933 worker convention"
+    and the offset to Havenith (2001), and neither source contains either.  The effect
+    was to start UNacclimatised subjects 0.2 °C hotter than the standard would — biasing
+    strain upward for exactly the group least able to tolerate heat.
+
+    Both groups now start at the same sourced value.  Acclimatisation still lowers
+    strain, but through the sweating machinery, which is what the standard says and what
+    ``test_acclimatation_lowers_strain_through_sweating`` below checks.
     """
     common = dict(
         m=3.5 * 58.2, ta=22.0, rh=50.0, va=1.0, tg=30.0,
         icl=0.5, weight_kg=80.0, bsa=1.95, duration_min=1,
         mode="worker",
     )
-    r_non  = compute_phs(**common, acclimatation="non")
+    r_non = compute_phs(**common, acclimatation="non")
     r_full = compute_phs(**common, acclimatation="full")
-    assert r_full.tre_final < r_non.tre_final, (
-        f"Acclimatized Tre ({r_full.tre_final}) should be < non-acc ({r_non.tre_final})"
+    # One minute in near-neutral conditions: the two must be indistinguishable, because
+    # they start from the same place and sweating has barely engaged.
+    assert abs(r_full.tre_final - r_non.tre_final) < 0.05, (
+        f"acclimatation shifted the starting core temperature: "
+        f"full={r_full.tre_final}, non={r_non.tre_final}"
+    )
+
+
+def test_acclimatation_lowers_strain_through_sweating():
+    """Acclimatisation must still reduce strain — via the sweat ceiling and w_max.
+
+    The complement to the test above: having removed the (unsourced) initial-Tre offset,
+    prove the physically real benefit is still present.  In hot conditions where sweating
+    is the binding constraint, the acclimatised subject must end cooler.
+    """
+    common = dict(
+        m=5.0 * 58.2, ta=38.0, rh=50.0, va=0.5, tg=45.0,
+        icl=0.5, weight_kg=80.0, bsa=1.95, duration_min=90,
+        mode="worker",
+    )
+    r_non = compute_phs(**common, acclimatation="non")
+    r_full = compute_phs(**common, acclimatation="full")
+    assert r_full.tre_max < r_non.tre_max, (
+        f"acclimatised peak Tre ({r_full.tre_max}) should be below non-acclimatised "
+        f"({r_non.tre_max}) — the ×1.25 sweat ceiling and w_max 0.85→1.0 must bite"
     )
 
 
@@ -232,42 +294,53 @@ def test_fluid_intake_is_80pct_sweat():
 # Three-tier threshold tests
 # ---------------------------------------------------------------------------
 
-def test_mode_thresholds_differ():
-    """
-    Same hot conditions → different threshold flags depending on mode.
-    Worker mode has higher thresholds (38.5/39/39.5) vs sedentary (38/38.5/39).
-    """
-    common = dict(
-        m=3.5 * 58.2, ta=34.0, rh=70.0, va=1.0, tg=50.0,
-        icl=0.5, weight_kg=80.0, bsa=1.95, duration_min=60,
-        acclimatation="non",
-    )
-    r_sed = compute_phs(**common, mode="sedentary")
-    r_wrk = compute_phs(**common, mode="worker")
+def test_no_ladder_sits_above_the_iso_criterion():
+    """The FIRST flag must never fire later than the only limit ISO 7933:2004 publishes.
 
-    # Sedentary caution threshold is 38°C, worker is 38.5°C
-    assert r_sed.threshold_caution == 38.0
-    assert r_wrk.threshold_caution == 38.5
-
-    assert r_sed.threshold_danger < r_wrk.threshold_danger, (
-        "Worker danger threshold should be higher than sedentary"
-    )
+    ISO 7933:2004 defines a single strain criterion — Tre,max = 38.0 °C — and no
+    caution/warning/danger ladder.  Until v1.2.0 the worker ladder was 38.5/39.0/39.5,
+    commented "ISO 7933 occupational", so the tool's first flag fired at 38.5 °C, i.e.
+    AFTER the standard's only limit and at ACGIH's cease-work trigger.  That is the one
+    property a heat-strain tool must never have, and this test now pins it shut in both
+    modes.
+    """
+    for mode in ("sedentary", "worker"):
+        r = compute_phs(
+            m=3.5 * 58.2, ta=34.0, rh=70.0, va=1.0, tg=50.0,
+            icl=0.5, weight_kg=80.0, bsa=1.95, duration_min=60,
+            acclimatation="non", mode=mode,
+        )
+        assert r.threshold_caution <= 38.0, (
+            f"{mode}: first flag at {r.threshold_caution} °C is above the ISO 7933:2004 "
+            f"criterion of 38.0 °C"
+        )
+        # Monotone ladder.
+        assert r.threshold_caution < r.threshold_warning < r.threshold_danger
 
 
 def test_worker_mode_thresholds():
-    """Worker mode uses ISO 7933 occupational thresholds (38.5/39.0/39.5°C)."""
+    """Worker: 38.0 (ISO 7933 / ACGIH unselected) / 38.5 (ACGIH screened+acclimatised)
+    / 39.0 (WHO-NIOSH terminate exposure).  Every rung is anchored to a published limit;
+    the three-tier PRESENTATION is HeatSafe's.  See phs.py for the full derivation."""
     r = compute_phs(
         m=5.5 * 58.2, ta=32.0, rh=65.0, va=1.0, tg=45.0,
         icl=0.5, weight_kg=80.0, bsa=1.95, duration_min=60,
         acclimatation="non", mode="worker",
     )
-    assert r.threshold_caution == 38.5
-    assert r.threshold_warning == 39.0
-    assert r.threshold_danger == 39.5
+    assert r.threshold_caution == 38.0
+    assert r.threshold_warning == 38.5
+    assert r.threshold_danger == 39.0
 
 
 def test_sedentary_mode_thresholds():
-    """Sedentary mode uses conservative thresholds (38.0/38.5/39.0°C)."""
+    """Sedentary: 38.0 / 38.5 / 39.0 — unchanged in v1.2.0.
+
+    38.0 °C is ISO 7933:2004's Tre,max and ACGIH's limit for UNSELECTED workers, which is
+    the right reference class for an unscreened sedentary user.  Independently supported
+    for this population by Lamarche & Kenny (2017) — older workers doing ACGIH-compliant
+    work exceeded 38.0 °C in 9 of 9 participants.  The sedentary engine is the
+    older-adult-calibrated Ji variant, so that finding is directly on point.
+    """
     r = compute_phs(
         m=1.6 * 58.2, ta=30.0, rh=70.0, va=0.5, tg=38.0,
         icl=0.5, weight_kg=65.0, bsa=1.70, duration_min=60,
@@ -374,23 +447,30 @@ def test_dehydration_risk_acclimatization_consistency():
 # Rest break simulation tests
 # ---------------------------------------------------------------------------
 
-def test_breaks_reduce_peak_tre():
-    """
-    Same total work time with breaks should produce lower peak Tre
-    than continuous activity.  Consistent with Périard et al. (2021)
-    showing ~0.3-0.5°C reduction with intermittent rest.
+def test_rest_breaks_cool_the_core():
+    """Rest breaks must actually unload the core, and must never make things worse.
 
-    Uses moderate conditions to avoid hitting the 42°C ceiling.
+    This test previously compared peak Tre after 45 min CONTINUOUS work against peak
+    Tre after 65 min ELAPSED (45 min work + 20 min rest) and asserted the second was
+    lower.  That is not a like-for-like comparison — the second run is 20 minutes
+    longer — and it was passing by 0.01 °C, i.e. by nothing.  It would have kept
+    passing even if rest had been implemented as a no-op.
+
+    Peak Tre is in any case a weak discriminator here: the exposure asymptotes toward
+    ~38.7 °C, and the peak lands at the end of the final work block either way, so the
+    two runs converge on the same ceiling regardless of what happens in between.  What
+    rest actually does is visible WITHIN the break, and that is what is asserted.
+
+    Périard et al. (2021) report ~0.3–0.5 °C of core-temperature reduction with
+    intermittent rest; the per-break drop asserted below is the quantity that claim is
+    about, and the model reproduces its magnitude.
     """
     common = dict(
         m=6.0 * 58.2, ta=28.0, rh=60.0, va=1.5, tg=35.0,
         icl=0.3, weight_kg=70.0, bsa=1.85,
         acclimatation="partial", mode="worker",
     )
-    # 45 min continuous
-    r_cont = compute_phs(**common, duration_min=45)
-
-    # 3 × 15 min work with 10 min rest between = 45 min work + 20 min rest
+    # 3 × 15 min work with 10 min rest between = 45 min work + 20 min rest = 65 min
     segs = [
         Segment(duration_min=15, is_rest=False),
         Segment(duration_min=10, is_rest=True),
@@ -399,9 +479,31 @@ def test_breaks_reduce_peak_tre():
         Segment(duration_min=15, is_rest=False),
     ]
     r_breaks = compute_phs(**common, duration_min=65, segments=segs)
+    s = r_breaks.tre_series
 
-    assert r_breaks.tre_max < r_cont.tre_max, (
-        f"With breaks peak Tre ({r_breaks.tre_max}) should be < continuous ({r_cont.tre_max})"
+    # 1. The mechanism: each rest block must measurably cool the core.
+    #    Indices are 0-based minute ends: work1 ends at 14, rest1 at 24, work2 at 39,
+    #    rest2 at 49.
+    drop1 = s[14] - s[24]
+    drop2 = s[39] - s[49]
+    assert drop1 > 0.2, f"first rest block cooled the core by only {drop1:.2f} °C"
+    assert drop2 > 0.2, f"second rest block cooled the core by only {drop2:.2f} °C"
+
+    # 2. Like-for-like: at the SAME elapsed time, breaking up the work must not leave
+    #    the worker hotter than working straight through.
+    r_cont_65 = compute_phs(**common, duration_min=65)
+    assert r_breaks.tre_max <= r_cont_65.tre_max, (
+        f"at matched elapsed time, breaks peak ({r_breaks.tre_max}) exceeded "
+        f"continuous ({r_cont_65.tre_max})"
+    )
+
+    # 3. Cumulative thermal exposure — the quantity that actually tracks outcome — must
+    #    be lower with breaks, and by a wide margin, not by rounding.
+    cont_mean = sum(r_cont_65.tre_series) / len(r_cont_65.tre_series)
+    brk_mean = sum(s) / len(s)
+    assert brk_mean < cont_mean - 0.1, (
+        f"mean Tre with breaks ({brk_mean:.2f}) not meaningfully below "
+        f"continuous ({cont_mean:.2f})"
     )
 
 

@@ -254,28 +254,33 @@ def get_swmax_adjusted(
     return base_swmax * sex_factor * age_factor
 
 
-def get_initial_tre(
-    sex: str,
-    age: int,
-    acclimatized: bool,
-    mode: str,
-) -> float:
-    """Baseline rectal temperature adjusted for individualization.
+# Neutral (resting, thermoneutral) core temperature at which both of HeatSafe's
+# thermoregulatory engines are initialised.  The two engines derive it from
+# different sources, and the sources agree:
+#
+#   * worker    — ISO 7933:2004 (PHS) initialises Tcr = Tre = 36.8 °C and
+#                 Tsk = 34.1 °C for EVERY subject.  Confirmed against the
+#                 standard's reference program and against pythermalcomfort's
+#                 PHS implementation, whose defaults are t_cr = t_re = 36.8,
+#                 t_sk = 34.1 independently of its `acclimatized` argument.
+#   * sedentary — the Gagge 2-node model, and the Ji et al. (2022) older-adult
+#                 variant vendored in `_gagge_ji.py`, start t_core = 36.8 °C,
+#                 t_skin = 33.7 °C (Gagge's original initial conditions).
+#
+# Because they agree, one constant serves both modes.  `mode` is still taken by
+# get_initial_tre() so that a future divergence has somewhere to live.
+_NEUTRAL_TRE_C = 36.8
+
+
+def get_initial_tre(mode: str) -> float:
+    """Initial core (rectal) temperature for the engine driven by ``mode``.
 
     Parameters
     ----------
-    sex : str
-        ``"male"`` or ``"female"``.
-    age : int
-        Age in years (18–80).
-    acclimatized : bool
-        Whether subject is fully acclimatized.  This is the only argument that
-        actually affects the return value.
     mode : str
-        ``"sedentary"`` or ``"worker"``.  Accepted but NOT used — the returned
-        baseline is identical in both modes.
-    sex, age
-        Accepted but NOT used; see Notes.
+        ``"sedentary"`` or ``"worker"``.  Both currently return
+        ``_NEUTRAL_TRE_C`` (36.8 °C); see that constant for the per-engine
+        sources.
 
     Returns
     -------
@@ -284,54 +289,41 @@ def get_initial_tre(
 
     Notes
     -----
-    Baseline 37.0 °C, and the −0.2 °C acclimatisation offset
-        Both are **HeatSafe's own**.  NOT from ISO 7933, which the RegulHeat
-        predecessor credited here ("generalized from ISO 7933 worker
-        convention"), and NOT from Havenith 2001 (credited as
-        "§Acclimatization").  What those sources actually say:
+    Acclimatisation does not appear here, and that is deliberate
+        In ISO 7933:2004 acclimatisation acts ONLY on the sweating machinery —
+        the sweat ceiling (×1.25) and the maximum skin wettedness (w_max
+        0.85 → 1.0).  The standard applies no offset whatsoever to initial core
+        or rectal temperature.  `phs.py` and `iso_tre.py` apply both sweating
+        effects; that is where acclimatisation belongs.
 
-          * ISO 7933:2004 (the PHS model HeatSafe follows) initialises
-            Tcr = Tre = 36.8 °C and Tsk = 34.1 °C for EVERY subject.  It has no
-            37.0 °C baseline and no acclimatisation offset to initial core or
-            rectal temperature at all.  In ISO 7933:2004 acclimatisation acts
-            ONLY on the sweating machinery — the sweat ceiling (×1.25) and the
-            maximum skin wettedness (w_max 0.85 → 1.0).  Confirmed against the
-            standard's reference program and against pythermalcomfort's PHS
-            implementation, whose defaults are t_cr = t_re = 36.8, t_sk = 34.1
-            independent of its `acclimatized` argument.
-          * Havenith (2001) individualises on body surface area, mass, body
-            fat %, maximal O2 uptake and acclimation, and acclimation there
-            modifies the sweating and skin-blood-flow CONTROL equations.  It
-            prescribes no −0.2 °C offset to baseline rectal temperature, and it
-            has no section that does.  It also does not individualise on sex or
-            age at all.
+        Until v1.2.0 this function returned ``37.0 − 0.2 if acclimatized``.
+        Both numbers were HeatSafe's own.  The predecessor project credited the
+        baseline to "ISO 7933 worker convention" and the offset to Havenith
+        (2001) "§Acclimatization"; neither source contains either.  Havenith
+        (2001) individualises on body surface area, mass, body fat %, maximal O2
+        uptake and acclimation, and acclimation there modifies the sweating and
+        skin-blood-flow CONTROL equations — it prescribes no offset to baseline
+        rectal temperature, and it does not individualise on sex or age at all.
 
-        Net effect of HeatSafe's choice: acclimatised subjects start at
-        36.8 °C, which coincidentally equals the ISO 7933:2004 value for
-        everyone; UNacclimatised subjects start 0.2 °C hotter than ISO
-        7933:2004 would start them, which biases predicted heat strain upward
-        for exactly the group least able to tolerate it.  The direction is
-        conservative (safe-side), but it is HeatSafe's assumption, not the
-        standard's.  Rationale, as far as it can be reconstructed: 37.0 °C is
-        the familiar "normal body temperature" and the offset encodes the real
-        observation that acclimatisation lowers resting core temperature.
-        Unvalidated.
-        NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+        The effect of the old code was that UNacclimatised subjects started
+        0.2 °C hotter than either engine's source would start them, biasing
+        predicted strain upward for exactly the group least able to tolerate
+        heat.  Safe-side, but unsourced, and it also left the sedentary engine
+        initialised with core BELOW its own skin set-point in the acclimatised
+        case.  Removed in v1.2.0.
 
-    No sex or age adjustment to baseline Tre
-        HeatSafe's own simplification, not a finding imported from a source.
-        Women in the luteal phase run roughly +0.3 to +0.5 °C, but the
-        menstrual cycle is not modelled, so no sex term is applied.  For age,
-        Kenney & Munce (2003) review age effects on baseline core temperature
-        and conclude that thermal tolerance is minimally compromised by age
-        once fitness and body composition are accounted for; they publish no
-        baseline Tre offset, and none is applied here.  37.0 °C is used as the
-        universal default for all sexes and ages.
+    No sex or age term
+        HeatSafe's own simplification, and unchanged.  Women in the luteal phase
+        run roughly +0.3 to +0.5 °C, but the menstrual cycle is not modelled, so
+        no sex term is applied.  Kenney & Munce (2003) review age effects on
+        baseline core temperature and conclude thermal tolerance is minimally
+        compromised by age once fitness and body composition are accounted for;
+        they publish no baseline Tre offset, and none is applied.  Sex and age
+        DO act on this model — through ``get_swmax_adjusted`` — just not here.
     """
-    base_tre = 37.0
-    if acclimatized:
-        base_tre -= 0.2
-    return base_tre
+    if mode not in ("sedentary", "worker"):
+        raise ValueError(f"mode must be 'sedentary' or 'worker', got '{mode}'")
+    return _NEUTRAL_TRE_C
 
 
 def get_cardiac_capacity_factor(sex: str, age: int) -> float:

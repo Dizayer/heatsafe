@@ -121,23 +121,25 @@ from dataclasses import dataclass
 # — the word "regression" in the old module docstring was false, nothing was
 # regressed.
 #
-# The intensity ordering is also backwards: k FALLS as intensity rises (light/low
-# 0.008 → heavy/vigorous 0.004), so this heuristic cuts HARD work LESS than light
-# work per °C WBGT. The physical-work-capacity literature has the opposite gradient
-# — heat degrades high-intensity work more, not less (Foster et al. 2021,
-# Int J Biometeorol 65(7):1215–1229, DOI 10.1007/s00484-021-02105-0). Correcting the
-# ordering would make the tool demand a LARGER cut for heavy/vigorous work than it
-# does today. Values left exactly as inherited; the ordering is the project lead's
-# call, not this rewrite's.
-#   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+# ORDERING (fixed in v1.2.0). Until v1.2.0 k FELL as intensity rose (light/low 0.008 →
+# heavy/vigorous 0.004), so the heuristic cut HARD work LESS than light work per °C of
+# WBGT — backwards. The physical-work-capacity literature has the opposite gradient:
+# heat degrades high-intensity work MORE, not less (Foster et al. 2021, Int J
+# Biometeorol 65(7):1215–1229, DOI 10.1007/s00484-021-02105-0). The three magnitudes
+# are kept exactly as inherited and only their ORDER is reversed, so the moderate case
+# is unchanged and the gradient now runs the way the evidence does. The magnitudes
+# themselves remain unsourced and unvalidated — reversing the sign of a wrong gradient
+# does not make the numbers right, it only stops them being backwards. The real
+# heat-balance ceiling is in effort.py; this heuristic is a UI convenience layered on
+# top of it.
 _PACE_K: dict[str, float] = {
     "moderate": 0.006,
-    # Worker / sedentary intensities
-    "low":      0.008,
-    "light":    0.008,
-    "heavy":    0.004,
+    # Worker / sedentary intensities — k rises with intensity
+    "low":      0.004,
+    "light":    0.004,
+    "heavy":    0.008,
     # Sport intensity label (see above: from met.py's binning, not a Compendium value)
-    "vigorous": 0.004,
+    "vigorous": 0.008,
 }
 
 # WBGT hinge below which no pace penalty applies.
@@ -250,6 +252,7 @@ def build_recommendations(
     threshold_warning: float = 38.5,
     threshold_danger: float = 39.0,
     mode: str = "worker",
+    acclimatized: bool = False,
 ) -> Recommendations:
     """
     Build a structured Recommendations object from model outputs.
@@ -444,15 +447,15 @@ def build_recommendations(
                 f"for this {subject}."
             )
 
-        # 0.85 is a genuine ISO 7933:2004 value — the maximum skin wettedness (w_max) the
-        # standard allows for a NON-acclimatised subject; for an acclimatised subject the
-        # standard's ceiling is 1.0. Using 0.85 as the message trigger for everyone,
-        # regardless of the acclimatation argument the rest of the engine honours, is
-        # HeatSafe's own choice: acclimatised users are warned while still inside the
-        # wettedness range ISO 7933:2004 considers attainable for them. It errs safe, but
-        # it is not what the standard says. Threshold left exactly as inherited.
-        #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-        if wreq_final is not None and wreq_final > 0.85:
+        # ISO 7933:2004's maximum attainable skin wettedness (w_max) is 0.85 for a
+        # NON-acclimatised subject and 1.0 for an acclimatised one. The engine
+        # (phs.py, iso_tre.py) honours that distinction. Until v1.2.0 this message
+        # nevertheless triggered at 0.85 for EVERYONE, so acclimatised users were
+        # warned that "evaporative cooling may be insufficient" while still inside
+        # the wettedness range the standard considers attainable for them — the tool
+        # contradicted its own engine. The trigger now follows w_max.
+        w_max = 1.0 if acclimatized else 0.85
+        if wreq_final is not None and wreq_final > w_max:
             core_msg += (
                 f" Skin wettedness wreq = {wreq_final:.2f} — "
                 "sweat demand is very high; evaporative cooling may be insufficient."

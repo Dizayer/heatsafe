@@ -36,22 +36,32 @@ _gagge_ji.py.
 PROVENANCE OF THE HEAT BALANCE — READ BEFORE CITING THIS FILE
 -------------------------------------------------------------
 The per-minute heat balance below is ISO 7933:2004 in SHAPE but not in every
-coefficient.  The following deviate from the standard and are documented at
-their definitions: the Lewis relation (_LR = 16.5, ASHRAE/Gagge; ISO uses 16.7),
-the radiative coefficient (_HR = 4.0, a fixed value HeatSafe chose; ISO computes
-hr from Stefan–Boltzmann), the convective coefficient (_hc drops ISO's low-wind
-branch), the clothing area factor, the clothing evaporative resistance, the Emax
-expression (ASHRAE 2-node form, fcl omitted from the air-layer term) and the
-required-sweat-rate equation (an exponential of wettedness that is NOT the ISO
-efficiency model).  Do not describe this module as "ISO 7933 compliant".
+coefficient.  Do not describe this module as "ISO 7933 compliant".
+
+Brought INTO agreement with ISO 7933:2004 in v1.2.0, having previously diverged:
+    * the Lewis relation (_LR: 16.5 ASHRAE/Gagge -> 16.7 ISO)
+    * the radiative coefficient (fixed 4.0 W/m²·K -> Stefan-Boltzmann, see _hr)
+    * the required-sweat-rate equation (an invented exponential of wettedness,
+      SWreq = Ereq*exp((wreq-0.5)/0.463), whose 0.463 appears in no publication
+      -> ISO's evaporative-efficiency model, SWreq = Ereq / r, r = 1 - wreq²/2)
+    * SWmax (the ` x A_Du` factor was missing before the [250,400] clamp)
+    * wreq (was clamped to <= 1.0, making ISO's 1 < wreq < 1.7 regime unreachable
+      and silently disabling the wettedness warning for acclimatised users)
+Each of these previously disagreed with iso_tre.py, the OTHER ISO 7933 engine in
+this same repository.  There is now one answer per question.
+
+STILL DIVERGENT from the standard, and documented at their definitions:
+    * the convective coefficient (_hc drops ISO's low-wind branch) — D-14
+    * the clothing area factor and the clothing evaporative resistance — D-04
+    * the Emax expression (ASHRAE 2-node form; fcl omitted from the air-layer term)
 
 HeatSafe's own choices in this file (no source; unvalidated):
     * _REST_MET = 1.2 MET for rest segments
-    * _HR = 4.0 W/m²·K fixed radiative coefficient
     * _DEHYDRATION_THRESHOLDS (all three tiers, all three acclimatation states)
     * the "non-acclimatised + sweat-limited ⇒ escalate risk one tier" rule
     * fluid intake = 80% of sweat loss
-    * every Tre threshold triple in _MODE_CONFIG (caution/warning/danger)
+    * the three-tier PRESENTATION of the Tre thresholds in _MODE_CONFIG (the rung
+      VALUES are anchored to ISO 7933 / ACGIH / WHO-NIOSH — see _MODE_CONFIG)
     * sedentary SWmax = 200 W/m²
     * evaporative coverage (= min(1, Emax/Ereq)) as a reported strain index
 
@@ -141,31 +151,52 @@ class Segment:
     met_override: float | None = None
     label: str = ""
 
-# Physical constants / model parameters.
-# NOT "ISO 7933:2009" — there is no such edition, and neither value below is the
-# ISO 7933:2004 one.  Both are documented honestly here; both are used by
-# effort.py too, which carries the same warning.
+# Physical constants / model parameters.  Both are used by effort.py too.
 #
-# _LR — Lewis relation, 16.5 K/kPa.  This is the Gagge/ASHRAE two-node value, not
-#   the ISO one: ISO 7933:2004 uses 16.7 K/kPa (it divides by 16.7 when forming the
-#   dynamic total evaporative resistance Rt,dyn = Itot,dyn / im,dyn / 16.7).  Emax
-#   computed here is therefore ~1.2% below the ISO value, i.e. slightly conservative
-#   (the tool reports slightly MORE strain than ISO 7933:2004 would).
-#   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+# _LR — Lewis relation, 16.7 K/kPa.  ISO 7933:2004's value: the standard divides by
+#   16.7 when forming the dynamic total evaporative resistance
+#   Rt,dyn = Itot,dyn / im,dyn / 16.7, and iso_tre.py in this repository already used
+#   16.7.  Until v1.2.0 this file used 16.5 — the Gagge/ASHRAE two-node value — so the
+#   two engines disagreed about the same physical constant of the same standard.  Emax
+#   here ran ~1.2% below ISO's.  Now aligned; there is one Lewis relation in HeatSafe.
+_LR = 16.7        # Lewis relation (K/kPa) — ISO 7933:2004
+
+# Radiative heat-transfer coefficient (W/m²·K).
 #
-# _HR — a FIXED linearised radiative coefficient of 4.0 W/m²·K.  HeatSafe's own
-#   value.  NOT from ISO 7933:2004, which never linearises hr: it solves the
-#   clothing-surface temperature and evaluates radiation from the Stefan–Boltzmann
-#   law at every step (an effective hr of roughly 4.5–6 W/m²·K for clothed skin over
-#   the usual range).  It is not from ISO 7726:1998 either, and it is not the classic
-#   ASHRAE linearisation (hr ≈ 4.7 W/m²·K, the value Gagge's own 2-node model starts
-#   from before iterating).  Chosen because a constant removes the iterative solve;
-#   the cost is that radiant exchange is under-stated in BOTH directions — most
-#   importantly, radiant heat GAIN under sun (tr > tsk) is under-stated, so the tool
-#   reports LESS strain outdoors than the standard would.  Unvalidated.
-#   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-_LR = 16.5        # Lewis ratio (K/kPa)
-_HR = 4.0         # Linearised radiative coefficient (W/m²·K)
+# Until v1.2.0 this was a FIXED 4.0 W/m²·K — HeatSafe's own value, from no source.  ISO
+# 7933:2004 never uses a constant: it solves the clothing-surface temperature and
+# evaluates radiation from the Stefan-Boltzmann law at every step.  A constant 4.0
+# under-states radiant exchange in BOTH directions, and the direction that matters for
+# an outdoor tool is radiant heat GAIN: under sun the mean radiant temperature rises far
+# above skin temperature, and the gain term was being under-stated by up to ~40%.  The
+# tool reported LESS strain outdoors, in the sun, which is precisely the case it exists
+# to assess.
+#
+# _hr() below is the standard Stefan-Boltzmann linearisation, which is exact to first
+# order rather than a fitted approximation:
+#
+#     sigma*(T1^4 - T2^4) = sigma*(T1^2 + T2^2)*(T1 + T2)*(T1 - T2)
+#                         ~= sigma * 4*Tm^3 * (T1 - T2),     Tm = (T1 + T2)/2
+#
+#     hr = 4 * eps * (Ar/ADu) * sigma * (273.15 + (tsk + tr)/2)^3
+#
+# eps = 0.97 (non-reflective clothing) and Ar/ADu = 0.77 (standing) are ISO 7933:2004's
+# own values, and are exactly what iso_tre.py uses (`f_cl_r`, `a_r_du`), so the two
+# engines now agree here too.  This yields hr ~ 4.5 W/m²·K in neutral conditions rising
+# to ~5.6 W/m²·K under a hot radiant load — the range ISO's iterative solve produces.
+#
+# This remains a LINEARISATION evaluated at skin temperature, not ISO's full
+# clothing-surface solve (iso_tre.py does that, and worker-mode Tre comes from it).  It
+# is used for the heat-balance diagnostics (Ereq, wreq, sweat) and by effort.py.
+_SIGMA = 5.67e-8      # Stefan-Boltzmann constant (W/m²·K⁴)
+_EPS_CL = 0.97        # clothing emissivity, non-reflective (ISO 7933:2004)
+_AR_ADU = 0.77        # effective radiating area fraction, standing (ISO 7933:2004)
+
+
+def _hr(tsk: float, tr: float) -> float:
+    """Linearised radiative heat-transfer coefficient (W/m²·K).  See above."""
+    t_mean_k = 273.15 + 0.5 * (tsk + tr)
+    return 4.0 * _EPS_CL * _AR_ADU * _SIGMA * t_mean_k ** 3
 
 # Dehydration risk thresholds (% body weight loss → low/moderate/high/critical).
 # HeatSafe's OWN table — all nine numbers, and the whole idea of grading them by
@@ -197,23 +228,66 @@ _DEHYDRATION_THRESHOLDS = {
 # Mode-specific configuration
 # ---------------------------------------------------------------------------
 
-# Tre threshold triples: HeatSafe's OWN alarm ladder, in BOTH modes.
+# Tre threshold triples.
 #
-# The "worker" triple is NOT "ISO 7933 occupational", as the RegulHeat predecessor
-# claimed.  ISO 7933:2004 has no three-tier caution/warning/danger ladder at all: it
-# defines a single strain criterion — a maximum rectal temperature of 38.0 °C — and
-# expresses the result as an allowable exposure time (Dlim), the duration after
-# which Tre would exceed 38.0 °C (or water loss would exceed Dmax95 = 5% / Dmax50 =
-# 7.5% of body mass).  Every value below therefore sits ABOVE the standard's single
-# limit, so this tool raises its first flag later than ISO 7933:2004 would: the
-# numbers are LESS conservative than the standard they were attributed to.
-# Chosen because a graded three-tier UI needs three numbers and 38.5/39.0/39.5 °C are
-# the round figures commonly used as informal work-cessation points; no source
-# publishes this ladder.  Unvalidated.
-#   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+# NO STANDARD PUBLISHES A THREE-TIER LADDER.  ISO 7933:2004 defines a single strain
+# criterion — a maximum rectal temperature of 38.0 °C — and expresses the result as
+# an allowable exposure time (Dlim), the duration after which Tre would exceed 38.0 °C
+# (or water loss would exceed Dmax95 = 5% / Dmax50 = 7.5% of body mass).  Neither
+# ACGIH, NIOSH, WHO, ACSM, NATA, the IOC nor FIFA publishes a caution/warning/danger
+# triad either.  The three-tier PRESENTATION is therefore HeatSafe's own, and is
+# labelled as such wherever it surfaces.  What changed in v1.2.0 is that each RUNG is
+# now anchored to a published limit rather than chosen for being a round number.
 #
-# The "sedentary" triple (38.0/38.5/39.0) is likewise HeatSafe's own; its first tier
-# coincides with the ISO 7933:2004 limit by construction, not by citation.
+# Until v1.2.0 the worker triple was 38.5 / 39.0 / 39.5 °C, commented "ISO 7933
+# occupational".  It was neither ISO's nor conservative:
+#
+#   * Every rung sat at or above somebody's STOP-WORK line.  38.5 °C is ACGIH's
+#     cease-work trigger — and ACGIH permits it ONLY for workers who are medically
+#     screened AND heat-acclimatised AND monitored with MEASURED core temperature.
+#     HeatSafe checks none of those and PREDICTS rather than measures.  39.0 °C is
+#     WHO/NIOSH's "terminate exposure even when monitored".  So the tool's first
+#     flag fired LATER than the only limit the standard actually publishes.
+#
+#   * The intuition that 38.0 °C is a "very safe" bar is wrong, and this is the
+#     counter-intuitive part.  Bernard et al. (2023), Physiol Rep 11(11):e15812,
+#     DOI 10.14814/phy2.15812, traced 38.0 °C to WHO TRS 412 (1969), where it was
+#     never a harm threshold — it was a stand-in for the upper limit of the
+#     PRESCRIPTIVE ZONE.  They then measured core temperature at the actual limit of
+#     compensability across >75 participants and ~670 trials: 37.38 ± 0.27 °C (light
+#     work), 37.66 ± 0.35 °C (moderate), 37.67–37.78 °C at 300–350 W.  Clothing had
+#     no effect; acclimatisation had no significant effect.  Their conclusion,
+#     verbatim: "a value of 38 °C cannot be used to judge whether an exposure is
+#     compensable or not."  38.0 °C is therefore ABOVE the strain seen at the limit
+#     of sustainable work.  It is not a safety margin — it is a low-resolution
+#     compensability proxy, and nothing sits just above it.
+#
+# The v1.2.0 ladders, rung by rung:
+#
+#   sedentary  38.0 / 38.5 / 39.0   (unchanged)
+#     38.0 — ISO 7933:2004 tre,max, and ACGIH's limit for UNSELECTED workers, which
+#            is the right reference class for an unscreened sedentary user.
+#            Independently supported for this population: Lamarche & Kenny (2017),
+#            JOEH 14(9):703-711 — older workers performing ACGIH-TLV-COMPLIANT work
+#            exceeded 38.0 °C in 9 of 9 participants, in as little as 53 min; and
+#            McCormick & Kenny (2023), J Appl Physiol — at the SAME thermal dose,
+#            older adults show TNF-alpha 1.5x and cleaved caspase-3 1.7x higher, with
+#            a blunted heat-shock response.  Same dose, more damage.  The sedentary
+#            engine is the older-adult-calibrated Ji variant, so this matters.
+#     38.5, 39.0 — HeatSafe's own upper rungs; see below.
+#
+#   worker     38.0 / 38.5 / 39.0   (was 38.5 / 39.0 / 39.5)
+#     38.0 — ISO 7933:2004 tre,max + ACGIH unselected-worker limit.  This is now the
+#            FIRST flag, not a value the tool sails past.
+#     38.5 — ACGIH's limit for medically-screened, heat-acclimatised workers.  Note
+#            HeatSafe does not verify medical screening, so a user who is merely
+#            acclimatised does not actually meet ACGIH's precondition; the rung is
+#            used as a WARNING tier, not as a permission to continue.
+#     39.0 — WHO/NIOSH "terminate exposure even when core temperature is monitored".
+#
+# The upper two rungs in each ladder are boundaries drawn from those standards; the
+# DECISION to render them as caution/warning/danger is HeatSafe's presentation layer
+# and is not itself validated.  Sport-mode thresholds live in exercise.py.
 #
 # SWmax: the worker values (250 non-acclimatised / 400 acclimatised, W/m²) are the
 # bounds of the real ISO 7933:2004 SWmax rule (see the loop below); they are used
@@ -224,23 +298,22 @@ _DEHYDRATION_THRESHOLDS = {
 # worthless in sedentary mode.  Chosen as a conservative cap for untrained people.
 # Unvalidated.
 #
-# initial_tre_* are inert: compute_phs() takes its starting Tre from
-# population.get_initial_tre(), not from these entries.
+# The initial_tre_non / initial_tre_full entries that used to sit here were dead
+# config — compute_phs() has always taken its starting Tre from
+# population.get_initial_tre(), never from this table, and the two disagreed.
+# Both engines now start from that function's single sourced value (36.8 °C, the
+# ISO 7933:2004 and Gagge/Ji neutral core temperature).  Removed in v1.2.0.
 _MODE_CONFIG = {
     "sedentary": {
         "tre_thresholds": (38.0, 38.5, 39.0),   # caution / warning / danger
         "swmax_non": 200.0,                       # W/m²
         "swmax_full": 200.0,
-        "initial_tre_non": 37.0,
-        "initial_tre_full": 37.0,
         "profile_label": "Person",
     },
     "worker": {
-        "tre_thresholds": (38.5, 39.0, 39.5),   # HeatSafe's own; NOT ISO 7933:2004
+        "tre_thresholds": (38.0, 38.5, 39.0),   # ISO 7933 / ACGIH / WHO-NIOSH — see above
         "swmax_non": 250.0,
         "swmax_full": 400.0,
-        "initial_tre_non": 37.0,
-        "initial_tre_full": 36.8,
         "profile_label": "Worker",
     },
 }
@@ -505,7 +578,7 @@ def compute_phs(
 
     # Initial conditions — population-adjusted
     acclimatized = acclimatation == "full"
-    initial_tre = get_initial_tre(sex=sex, age=age, acclimatized=acclimatized, mode=mode)
+    initial_tre = get_initial_tre(mode)
 
     # Maximum physiological sweat rate (W/m²)
     # Worker mode: dynamic per-minute value from ISO 7933:2004 formula (computed in loop).
@@ -653,8 +726,11 @@ def compute_phs(
         hc_i = _hc(tsk_i, ta, va)
 
         # Dry convective + radiative heat exchange (W/m²)
-        # Positive = heat lost from body
-        cr_i = hc_i * fcl * (tsk_i - ta) + _HR * fcl * (tsk_i - tr)
+        # Positive = heat lost from body.  hr is now evaluated at the CURRENT skin and
+        # radiant temperatures (Stefan-Boltzmann linearisation, see _hr above), not
+        # frozen at a constant 4.0 W/m²·K.
+        hr_i = _hr(tsk_i, tr)
+        cr_i = hc_i * fcl * (tsk_i - ta) + hr_i * fcl * (tsk_i - tr)
 
         # Evaporative capacity.  This is the Gagge/ASHRAE two-node form, not the ISO one:
         # it is algebraically (Psk,s - Pa) / (Re,cl + 1/(LR*hc)), whereas ISO 7933:2004
@@ -670,43 +746,46 @@ def compute_phs(
 
         # Required evaporation for thermal balance
         ereq_i = m_i - w_i - cres_i - eres_i - cr_i
-        wreq_i = max(0.0, min(1.0, ereq_i / emax_i))
+
+        # REQUIRED skin wettedness — ISO 7933:2004's wreq = Ereq / Emax.
+        #
+        # This is deliberately NOT clamped to 1.0.  wreq is the wettedness the heat
+        # balance DEMANDS, and it is unbounded: wreq > 1 is the definition of an
+        # uncompensable environment — the body would need more than a fully wet skin to
+        # stay in balance, which is impossible, so heat is stored instead.  Until v1.2.0
+        # this line read `max(0.0, min(1.0, ...))`, which:
+        #   * made ISO's 1 < wreq < 1.7 sweat regime unreachable dead code; and
+        #   * silently disabled the high-wettedness warning for ACCLIMATISED users,
+        #     whose w_max is exactly 1.0 — a clamped wreq can never exceed it.
+        # The ACHIEVED wettedness is a different quantity, capped at w_max; that is what
+        # evaporative coverage (below) reports.
+        wreq_i = max(0.0, ereq_i / emax_i)
 
         # Evaporative coverage: how much of the required heat loss the air can absorb.
         # 100% when the environment is compensable (Ereq <= Emax) or no cooling is needed.
         cov_i = 100.0 if ereq_i <= 0.0 else min(100.0, 100.0 * emax_i / ereq_i)
         evap_coverage_series.append(round(cov_i, 1))
 
-        # Required sweat rate.  Source not identified: the exponential
-        # SWreq = Ereq * exp((wreq - 0.5) / 0.463) is inherited from the RegulHeat
-        # predecessor and its provenance is unverified.  It is NOT the "ISO 7933
-        # exponential" it was labelled as — ISO 7933:2004 has no exponential here.  The
-        # standard divides by an evaporative EFFICIENCY:
-        #     r = 1 - wreq²/2            (wreq <= 1)
-        #     r = (2 - wreq)²/2          (1 < wreq < 1.7),  floored at 0.05
-        #     SWreq = Ereq / r,          and SWreq = SWmax once wreq >= 1.7
-        # The two disagree across the whole range: at wreq = 1 (fully wetted skin, i.e.
-        # hot-humid conditions) this code returns 2.94*Ereq where ISO returns 2.00*Ereq
-        # — it OVER-predicts sweat, and hence water loss and dehydration risk, in exactly
-        # the humid heat the tool exists to warn about; at wreq = 0 it returns 0.34*Ereq
-        # where ISO returns 1.00*Ereq, UNDER-predicting sweat in dry heat.  (Related: this
-        # file clamps wreq to <= 1.0 above, so ISO's 1 < wreq < 1.7 regime is unreachable.)
-        # No number is changed here.
-        #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-        if ereq_i > 0.0:
-            swp_i = ereq_i * math.exp((wreq_i - 0.5) / 0.463)
-        else:
-            swp_i = 0.0
-
-        # Maximum physiological sweat rate for this minute
-        # Worker: the real ISO 7933:2004 SWmax rule (no clause number is claimed — the
-        #   RegulHeat "§A.5" citation was not verifiable), reproduced faithfully:
-        #   SWmax = M − 32 W/m², bounded to [250, 400]; ×1.25 when acclimatised (which is
-        #   what makes the 500 W/m² cap below a no-op rather than an extra assumption).
-        #   Matches pythermalcomfort's ISO 7933:2004 branch.
+        # Maximum physiological sweat rate for this minute (W/m²).
+        #
+        # ISO 7933:2004:  SWmax = (M - 32) x A_Du,  BOUNDED to [250, 400] W/m²,  then
+        # x1.25 if acclimatised.  The product is formed BEFORE the clamp — that is the
+        # whole point of the rule, which is why iso_tre.py:  `sw_max = (met_wm2 - 32.0)
+        # * bsa;  sw_max = max(250, min(sw_max, 400))`.
+        #
+        # Until v1.2.0 this file omitted the ` * bsa`, clamping (M - 32) directly.  Since
+        # M is already in W/m², (M - 32) for any realistic worker (M = 150-450 W/m²) lands
+        # at 118-418, so the clamp bound it to 250-400 and SWmax was effectively pinned
+        # near its floor regardless of body size — a 1.6 m² and a 2.1 m² worker got the
+        # same sweat ceiling.  With the BSA product restored, SWmax responds to body size
+        # as the standard intends and the [250, 400] bracket does real work.
+        # Two engines in one repository, one standard, two different SWmax rules.
+        #
+        # The x1.25 acclimatisation bonus is what makes the 500 W/m² cap a no-op rather
+        # than an extra assumption (400 x 1.25 = 500 exactly).
         # Sedentary: static 200 W/m² from mode config — HeatSafe's own; see _MODE_CONFIG.
         if mode == "worker":
-            swmax_i = max(250.0, min(m_i - 32.0, 400.0))
+            swmax_i = max(250.0, min((m_i - 32.0) * bsa, 400.0))
             if acclimatized:
                 swmax_i = min(swmax_i * 1.25, 500.0)
             # Apply population corrections to dynamic worker SWmax
@@ -714,6 +793,41 @@ def compute_phs(
         else:
             swmax_i = swmax_static
         swmax_final = swmax_i
+
+        # Required sweat rate — ISO 7933:2004.
+        #
+        # The standard divides Ereq by an evaporative EFFICIENCY r, which falls as the
+        # skin gets wetter (a wetter skin wastes more of its sweat as drip):
+        #     r = 1 - wreq²/2          (wreq <= 1)
+        #     r = (2 - wreq)²/2        (1 < wreq < 1.7)
+        #     SWreq = Ereq / r,  floored at r = 0.05;  SWreq = SWmax once wreq >= 1.7
+        # iso_tre.py in this repository already implemented exactly this.
+        #
+        # Until v1.2.0 phs.py instead used SWreq = Ereq * exp((wreq - 0.5) / 0.463),
+        # labelled "the ISO 7933 exponential".  ISO 7933 has no exponential here, and the
+        # constant 0.463 appears in no publication — it was inherited from the RegulHeat
+        # predecessor with no traceable source.  The two disagreed across the entire
+        # range: at wreq = 1 (fully wetted skin — humid heat, the case this tool exists to
+        # warn about) it returned 2.94*Ereq where ISO returns 2.00*Ereq, over-predicting
+        # sweat and hence water loss and dehydration risk by ~47%; at wreq = 0 it returned
+        # 0.34*Ereq where ISO returns 1.00*Ereq, under-predicting sweat in dry heat.
+        # Two engines in one repository, one standard, two different sweat laws.
+        #
+        # NOTE this is the sweat SECRETED, not the sweat evaporated.  Dividing by r < 1
+        # is exactly how ISO accounts for wasted (dripped) sweat: the wetter the skin, the
+        # more must be secreted to achieve the same evaporative cooling.
+        if ereq_i > 0.0:
+            if wreq_i >= 1.7:
+                swp_i = swmax_i             # ISO: sweating is at its ceiling
+            else:
+                if wreq_i > 1.0:
+                    r_eff = (2.0 - wreq_i) ** 2 / 2.0
+                else:
+                    r_eff = 1.0 - wreq_i ** 2 / 2.0
+                r_eff = max(r_eff, 0.05)    # ISO's efficiency floor
+                swp_i = ereq_i / r_eff
+        else:
+            swp_i = 0.0
 
         sw_limited = sw_limited or (swp_i > swmax_i)
         sw_eff_i = min(swp_i, swmax_i)

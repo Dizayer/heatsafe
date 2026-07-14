@@ -198,18 +198,27 @@ Tr^4 = Tg^4 + (1.1×10^8 × Va^0.6) / (ε × d^0.4) × (Tg − Ta)
 - **Weightings** — ISO 7243:2017, used unchanged:
   - WBGT outdoor (with solar load): `0.7×T_nw + 0.2×T_g + 0.1×T_a`
   - WBGT indoor (no solar load): `0.7×T_nw + 0.3×T_g`
-- **Globe temperature (T_g)**: Liljegren et al. (2008), implemented as the **full energy balance** of that paper. (v1.0 described it as a "simplified model … constant offset above ambient"; that was wrong — the code solves the balance. Several of Liljegren's sub-parameterisations are substituted, each flagged at its site in `wbgt.py`.) **This term is correct and correctly sourced.**
-- **Wet-bulb term (`compute_tnwb`)**: Stull (2011), DOI 10.1175/JAMC-D-11-0143.1 — verified real, coefficients unmodified, radians (not degrees; an error caught by tests).
+**Both sensors are now the Liljegren (2008) model** (DOI 10.1080/15459620802310770). Liljegren is a **two-part** model — an energy balance on the black globe *and* on the wetted wick. Until v1.2.0 HeatSafe implemented only the globe half.
 
-> ### ⚠ OPEN DEFECT — the wet-bulb term is not the one ISO 7243 requires
+- **Globe temperature (T_g)**: Liljegren's globe energy balance.
+- **Natural wet bulb (T_nw)**: Liljegren's **wick** energy balance (`Twb(..., rad=1)` in his reference code), driven by wind, irradiance, solar zenith angle and direct-beam fraction — the same radiation field the globe sees.
+- **Psychrometric wet bulb**: the same balance with the radiative term off (`rad=0`), which is what the indoor WBGT uses (no solar load ⇒ the natural wet bulb converges on the psychrometric one).
+
+> ### ✅ FIXED IN v1.2.0 — the wet-bulb term is now the one ISO 7243 requires
 >
-> ISO 7243 defines `T_nw` as the **NATURAL wet-bulb temperature**: an unaspirated, wetted sensor exposed to the site's actual air movement and radiation. `T_nw` is therefore **by definition a function of wind and radiant load**.
+> **What was wrong.** ISO 7243 defines `T_nw` as the **NATURAL** wet-bulb temperature: an unaspirated wetted sensor exposed to the site's actual air movement and radiation — **by definition a function of wind and radiant load**. `compute_tnwb()` returned the **PSYCHROMETRIC** wet bulb of Stull (2011), a function of **air temperature and humidity only**. It took neither wind nor irradiance as an argument and could not represent them.
 >
-> `compute_tnwb()` returns the **PSYCHROMETRIC (thermodynamic) wet-bulb temperature** of Stull (2011) — a function of **air temperature and humidity only**. Stull's regression **takes neither wind nor irradiance as an argument**, and cannot represent them.
+> **Measured on the old code**, `T_nw` sat **frozen at 26.60 °C** as solar load went from 0 to 1000 W/m². It carries the **0.7 weight**, so ~70 % of the outdoor WBGT formula was structurally blind to the sun and the entire solar response was squeezed through the globe's 0.2. **Outdoor WBGT read LOW — under-stating strain in exactly the sunlit conditions the index exists to catch.**
 >
-> Outdoors, in sun and light wind, the natural wet bulb runs **warmer** than the psychrometric wet bulb. Since `T_nw` carries the **0.7 weight**, roughly **70 % of the outdoor WBGT formula is blind to solar load**. **Outdoor WBGT returned by HeatSafe is therefore biased LOW: it under-states heat strain, and the error is worst in direct sun** — precisely the condition the index exists to catch.
+> **Why the original validation passed anyway.** It was done in **shade**. With no radiant load the natural wet bulb converges on the psychrometric one, so a shaded comparison cannot detect a missing wick. The two diverge **in sun** — and that is where the tool is used. A validation set that omits the failure mode cannot find it.
 >
-> **This is NOT FIXED.** It is a known open defect, disclosed here and in `wbgt.py`. Liljegren et al. (2008) also publish a wick energy balance for `T_nw` (using wind, solar and the direct-beam fraction) which would resolve it; it is not implemented. See §18 and `docs/DECISIONS.md`.
+> **The fix, and how it was verified.** Liljegren's wick balance was transcribed from his reference implementation (Argonne National Laboratory, `wbgt.c`/`wbgt.h`) function by function. **The reference C was then compiled and run**, and HeatSafe's Python reproduces it to within **0.0005 °C** on the wick and **0.013 °C** on the globe (at his 50.8 mm globe diameter) — inside Liljegren's own 0.02 K convergence tolerance. Both are pinned by tests against those reference outputs.
+>
+> **Effect.** At Ta 35 °C / RH 50 % / va 1.0 m/s, `T_nw` now runs **26.16 → 29.20 °C** across 0 → 1000 W/m², and outdoor WBGT rises by **~1.2 °C in full sun**. That can move a risk band, and it should.
+>
+> **Also cleaned up in the same pass.** The globe previously used four substituted sub-models (Sutherland viscosity, an unsourced thermal-conductivity fit, Pr = 0.71, Alduchov–Eskridge saturation pressure) plus the Erbs (1982) direct-beam correlation in place of Liljegren's. Each was individually small, but they meant the two sensors would have answered the same physical question two different ways. **All are now Liljegren's, shared by both sensors.**
+>
+> **The one remaining, deliberate departure:** the globe diameter is **150 mm** (the globe ISO 7243:2017 / ISO 7726:1998 actually specify), not Liljegren's 50.8 mm. The balance is general in diameter, but **his RMS-error statistics do not carry over** — a larger globe convects less and runs ~3–8 °C hotter in sun. Disclosed, tested, and unvalidated at that size.
 
 ### 2.10 Clothing Correction
 
@@ -599,8 +608,10 @@ verified by the regression test `test_default_population_matches_v260`.
 
 ### 7.4 Heat-Strain Indicators
 
+- **Ioannou LG, Tsoutsoubi L, Mantzios K, Flouris AD (2019).** A free software to predict heat strain according to the ISO 7933:2018. *Ind Health* **57**(6):711–720. DOI: **10.2486/indhealth.2018-0216** (PMID 30918161)
+  *(**The real "Ioannou 2019".** The predecessor cited it under two wrong journal records — *J Therm Biol* 82:220–229 and *IJERPH* 16:4103 — and the v1.1.0 audit wrongly concluded from those dead records that the paper was fabricated. **It is not; v1.2.0 corrects that finding.** It is the FAME Lab PHS Calculator paper, validating PHS against the ISO reference code over the five Annex F scenarios, so it is a plausible source for the Annex F comparison in §5. Whether its tables contain the five specific Dlim values HeatSafe reproduces is **still unverified** — see §5 and `docs/DECISIONS.md`.)*
 - **Ioannou LG, Tsoutsoubi L, Mantzios K, et al. (2022).** Indicators to assess physiological heat strain — Part 3: Multi-country field evaluation and consensus recommendations. *Temperature* **9**(3):274–291. DOI: **10.1080/23328940.2022.2044739**
-  *(**The real Ioannou paper.** It replaces two fabricated variants — see §7.9. **It is a field evaluation of heat-strain indicators. It is not a PHSFL software-error analysis and it is not the source of the Annex F reference values**, both of which the predecessor attributed to a non-existent "Ioannou 2019". Nothing in HeatSafe is derived from it; it is listed as genuine literature in the field, not as a source of any HeatSafe number.)*
+  *(Genuine literature in the field. v1.1.0 wrongly promoted this paper as "the real Ioannou paper" replacing the 2019 one; it is a **different** paper, and nothing in HeatSafe derives from it. Listed for completeness, not as a source of any HeatSafe number.)*
 - **Moran DS, Shitzer A, Pandolf KB (1998).** A physiological strain index to evaluate heat stress. *Am J Physiol* **275**(1):R129–R134. DOI: **10.1152/ajpregu.1998.275.1.R129** *(Thermal term of the PSI; the 0–10 rescaling and the clamp are HeatSafe's own — see `psi.py`.)*
 
 ### 7.5 Population Stratification
@@ -646,7 +657,7 @@ These four citations were carried by the RegulHeat predecessor and are **fabrica
 |---|---|
 | **"ISO 7933:2009"** (throughout) | **No such edition exists.** Editions: 1989, 2004, 2023. HeatSafe follows 2004. |
 | **"Ji L, Lim J, Laouadi A, Bhutta TS, Wang LL (2022). Evaluating Gagge's 2-node model for older adults. *Building and Environment* 222:109385. DOI 10.1016/j.buildenv.2022.109385"** | **Author list, title, journal, volume, page AND DOI are all wrong.** That DOI resolves (CrossRef) to **Mansi et al., "A novel methodology for human thermal comfort decoding via physiological signals measurement and analysis"** — an unrelated paper. Real paper: **Ji L, Laouadi A, Wang L, Lacasse MA (2022), *Building Simulation* 15(10):1815–1829, DOI 10.1007/s12273-022-0890-3.** |
-| **"Ioannou LG et al. (2019). *J Therm Biol* 82:220–229"** — and a second variant, **"…*Int J Environ Res Public Health* 16(21):4103, DOI 10.3390/ijerph16214103"** | **Neither exists as described.** The IJERPH DOI resolves to **Leung et al., "Validation of the Hong Kong Chinese version of the Support Person's Unmet Needs Survey"** — unrelated. Real paper: **Ioannou LG, Tsoutsoubi L, Mantzios K, et al. (2022), "Indicators to assess physiological heat strain — Part 3", *Temperature* 9(3):274–291, DOI 10.1080/23328940.2022.2044739**, which does **not** contain the Annex F reference table or the PHSFL recovery-error finding attributed to it. |
+| **"Ioannou LG et al. (2019). *J Therm Biol* 82:220–229"** — and a second variant, **"…*Int J Environ Res Public Health* 16(21):4103, DOI 10.3390/ijerph16214103"** | **MISCITED, NOT FABRICATED — this row is a v1.2.0 CORRECTION TO THE v1.1.0 AUDIT.** Both records point at the wrong journal (the IJERPH DOI resolves to an unrelated paper on an unmet-needs survey), and v1.1.0 concluded from that the paper did not exist. **It does.** The real work is **Ioannou LG, Tsoutsoubi L, Mantzios K, Flouris AD (2019), "A free software to predict heat strain according to the ISO 7933:2018", *Ind Health* 57(6):711–720, DOI 10.2486/indhealth.2018-0216** (PMID 30918161, verified on PubMed) — the FAME Lab PHS Calculator paper, which validates PHS against the ISO reference code across *"five different scenarios … as described in the Annex F of ISO 7933"*. It is therefore a **plausible** source for the Annex F comparison it was cited for. What remains unverified is whether its tables carry the five specific Dlim values HeatSafe reproduces (§5). See `docs/REFERENCES.md` §4.5. |
 | **"Gagnon D, Kenny GP (2012). Does sex affect the rate of eccrine sweat gland output during exercise in the heat? A systematic review. *Eur J Appl Physiol* 112(1):37–49. DOI 10.1007/s00421-011-1952-8"** | **DOI 404s; title indexed nowhere; Gagnon & Kenny published no systematic review.** Nearest real work: **Gagnon & Kenny (2012), *J Appl Physiol* 113(5):746–757, DOI 10.1152/japplphysiol.00637.2012** — a single 8M/8F study, **not** a meta-analysis, publishing **no 0.85 multiplier**. |
 
 **Also purged:** the **fabricated direct quotation** attributed to Sawka et al. (2007) (§2.11), and the false ISO table references **"ISO 8996:2021 Table C.1 / Table C.2"** (§2.6, §2.12, §3.1), which do not exist as MET tables.

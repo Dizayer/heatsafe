@@ -618,6 +618,7 @@ def assess(
         threshold_warning=phs.threshold_warning,
         threshold_danger=phs.threshold_danger,
         mode=mode,
+        acclimatized=(acclimatation == "full"),
     )
     rec_dict = asdict(rec)
     rec_dict["pace_reduction_pct"] = effort.reduction_pct

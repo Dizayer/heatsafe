@@ -101,24 +101,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# Shared heat-transfer primitives, imported so the ceiling is computed with exactly
-# the same physics as the PHS engine. Their provenance is NOT all ISO 7933:2004,
-# despite phs.py's header block saying so:
+# Shared heat-transfer primitives, imported so the ceiling is computed with exactly the
+# same physics as the PHS engine — if phs.py's heat balance changes, this ceiling moves
+# with it, by construction.
 #   _pa, _psk_s — Antoine-form saturation vapour pressure; the ISO 7933:2004 form.
-#   _LR  = 16.5 K/kPa. The Gagge/ASHRAE Lewis relation. ISO 7933:2004 uses 16.7
-#          (it divides by 16.7 when forming Rt,dyn). Emax here is therefore ~1.2%
-#          below the ISO value → the ceiling is slightly conservative.
-#   _HR  = 4.0 W/m²·K, a FIXED linearised radiative coefficient. HeatSafe's own
-#          choice. NOT from ISO 7933:2004, which computes hr from the Stefan–Boltzmann
-#          law at every step (hr ≈ 4.5–6 W/m²·K for clothed skin), and not from ISO
-#          7726 either. 4.0 under-states radiant exchange in BOTH directions — most
-#          importantly it under-states radiant heat GAIN under sun (tr > tsk).
-#   _hc  — max(2.38·|tsk−ta|^0.25, 8.7·va^0.6). ISO 7933:2004's forced-convection
-#          branch is 3.5 + 5.2·va for va ≤ 1 m/s and 8.7·va^0.6 above; HeatSafe drops
-#          the low-wind branch, so hc is under-stated below ~0.85 m/s.
-# All three deviations change this module's output. Numbers left untouched.
-#   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-from .phs import _HR, _LR, _hc, _pa, _psk_s
+#   _LR  = 16.7 K/kPa — ISO 7933:2004's Lewis relation (was 16.5, the Gagge/ASHRAE
+#          value, until v1.2.0).
+#   _hr  — Stefan-Boltzmann linearisation, evaluated at the current skin and radiant
+#          temperatures (was a fixed 4.0 W/m²·K until v1.2.0, which under-stated radiant
+#          heat GAIN under sun by up to ~40%).
+#   _hc  — max(2.38·|tsk−ta|^0.25, 8.7·va^0.6). REMAINING DIVERGENCE: ISO 7933:2004's
+#          forced-convection branch is 3.5 + 5.2·va for va <= 1 m/s and 8.7·va^0.6 above;
+#          HeatSafe drops the low-wind branch, so hc is under-stated below ~0.85 m/s.
+#          This is D-14 and is still open — see docs/DECISIONS.md.
+from .phs import _LR, _hc, _hr, _pa, _psk_s
 
 # Resting metabolic rate. 65 W/m² is the ISO 8996:2021 metabolic-rate class 0
 # ("resting"; tabulated as 65 W/m², range 55–70), which is ~1.1 MET on the ISO 8996
@@ -180,7 +176,7 @@ def sustainable_effort(
     #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     re_cl = 0.0168 * icl
 
-    cr = hc * fcl * (tsk - ta) + _HR * fcl * (tsk - tr)          # signed dry exchange
+    cr = hc * fcl * (tsk - ta) + _hr(tsk, tr) * fcl * (tsk - tr)  # signed dry exchange
     emax = _LR * hc * (psk - pa) / (1.0 + re_cl * _LR * hc)      # may be ≤ 0 (supersaturated)
     # Maximum skin wettedness — a genuine ISO 7933:2004 value (0.85 non-acclimatised,
     # 1.0 acclimatised), matching iso_tre.py and the pythermalcomfort PHS reference
@@ -199,14 +195,40 @@ def sustainable_effort(
     # larger Eres, hence a smaller Ereq and a slightly HIGHER ceiling than computed
     # here. Values left exactly as they are (and identical to phs.py).
     #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-    cres = 0.0014 * m_wm2 * (34.0 - ta)
-    eres = 0.0173 * m_wm2 * (5.867 - pa)
+    # Both respiratory terms are exactly LINEAR in M, so write them as k·M and keep the
+    # coefficients: this is what lets the inversion below be solved in closed form
+    # instead of frozen at the input M.
+    k_cres = 0.0014 * (34.0 - ta)          # can go negative above ta = 34 °C (net gain)
+    k_eres = 0.0173 * (5.867 - pa)
+    cres = k_cres * m_wm2
+    eres = k_eres * m_wm2
     ereq = m_wm2 - w_ext - cres - eres - cr
-    # First-order inversion — Cres/Eres/(C+R)/Emax are frozen at the current M and Tsk
-    # rather than re-solved at M_sustainable. See the module docstring for the exact
-    # fixed-point form and the sign of the resulting bias (this returns an optimistic,
-    # i.e. too-high, ceiling).
-    m_sus = m_wm2 - ereq + w_max * max(emax, 0.0)
+
+    # Sustainable metabolic rate: the M* at which required evaporation exactly equals
+    # the evaporative capacity the skin can actually use.
+    #
+    #     M* − W_ext − Cres(M*) − Eres(M*) − (C+R) = w_max · Emax
+    #
+    # Cres and Eres scale with M, so substituting Cres = k_cres·M*, Eres = k_eres·M*
+    # and solving:
+    #
+    #     M* = ( w_max·Emax + W_ext + (C+R) ) / ( 1 − k_cres − k_eres )
+    #
+    # Until v1.2.0 this was `m_sus = m_wm2 - ereq + w_max*emax`, which is the same
+    # balance with the respiratory terms FROZEN at the input M — so the returned
+    # ceiling was not a fixed point of its own equation: feeding M* back in did not
+    # reproduce M*. The closed form above is self-consistent and exact in those two
+    # terms. (1 − k_cres − k_eres) stays near 0.87–1.0 across the model's whole
+    # validity domain, so the denominator cannot approach zero; it is guarded anyway.
+    #
+    # STILL APPROXIMATE, and disclosed as such: (C+R) and Emax are evaluated at the
+    # CURRENT skin temperature, whereas Tsk would itself shift at M*. Removing that
+    # would require re-running the thermoregulatory engine inside a root-find. The
+    # residual bias is optimistic (the ceiling reads slightly high).
+    denom = 1.0 - k_cres - k_eres
+    if denom < 0.1:      # unreachable inside the validity domain; guards the division
+        denom = 0.1
+    m_sus = (w_max * max(emax, 0.0) + w_ext + cr) / denom
 
     stop = emax <= 0.0 or m_sus <= _RESTING_M
     compensable = (not stop) and (m_wm2 <= m_sus)

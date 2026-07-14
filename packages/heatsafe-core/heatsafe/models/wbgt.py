@@ -7,221 +7,326 @@ standard gives, unchanged:
     with solar load (outdoor) : WBGT = 0.7·t_nw + 0.2·t_g + 0.1·t_a
     no solar load  (indoor)   : WBGT = 0.7·t_nw + 0.3·t_g
 
-SCOPE LIMIT — THE WET-BULB TERM IS NOT THE ONE ISO 7243 REQUIRES.
-ISO 7243 defines t_nw as the NATURAL wet-bulb temperature: an unaspirated, wetted
-sensor exposed to the site's actual air movement and radiation, so t_nw is by
-definition a function of wind and radiant load. `compute_tnwb()` below returns the
-PSYCHROMETRIC (thermodynamic) wet-bulb temperature of Stull (2011), a function of
-air temperature and humidity ONLY — it takes neither wind nor irradiance as an
-argument. Outdoors, in sun and light wind, the natural wet bulb runs WARMER than the
-psychrometric wet bulb, and it carries 0.70 of the WBGT weight. THE OUTDOOR WBGT
-RETURNED BY THIS MODULE IS THEREFORE BIASED LOW: it under-states heat strain.
-The globe term is not affected — T_g is the Liljegren et al. (2008) energy balance,
-which is the right source and is used correctly.
-  NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+BOTH SENSORS ARE NOW THE LILJEGREN (2008) MODEL.  Liljegren is a TWO-part model — it
+performs an energy balance on the black globe AND on the wetted wick — and until
+v1.2.0 HeatSafe implemented only the globe half, pairing it with Stull's (2011)
+PSYCHROMETRIC wet bulb for t_nw.
+
+That substitution was the single largest defect in the tool.  ISO 7243 defines t_nw as
+the NATURAL wet-bulb temperature: an unaspirated wetted sensor exposed to the site's
+actual air movement and radiation.  The psychrometric wet bulb is a function of air
+temperature and humidity ONLY — the old `compute_tnwb(ta, rh)` took neither wind nor
+irradiance and so could not represent t_nw even approximately.  Measured on the old
+code, t_nw sat frozen at 26.60 °C as solar load went from 0 to 1000 W/m².  It carries
+the 0.70 weight in the outdoor formula, so roughly 70 % of the headline number was
+structurally blind to the sun, and the entire solar response was being squeezed through
+the globe's 0.20.  Outdoor WBGT read LOW — under-stating heat strain in precisely the
+sunlit conditions the tool exists to assess.  (A shade-only validation would not catch
+this: with no radiant load the natural wet bulb converges on the psychrometric one.
+They diverge in sun.)
+
+`compute_tnwb()` is now Liljegren's wick energy balance, taking wind, solar irradiance,
+the direct-beam fraction and the solar zenith angle.  Both sensors share one set of
+sub-models, transcribed from the same source, so there is one answer per question.
 
 Component sources:
-  T_nwb : Stull R (2011). "Wet-bulb temperature from relative humidity and air
-          temperature." J Appl Meteorol Climatol 50(11):2267-2269.
-          DOI 10.1175/JAMC-D-11-0143.1
-          (psychrometric wet bulb — see the scope limit above)
-  T_g   : Liljegren JC, Carhart RA, Lawday P, Tschopp S, Sharp R (2008). "Modeling
-          the wet bulb globe temperature using standard meteorological measurements."
-          J Occup Environ Hyg 5(10):645-655. DOI 10.1080/15459620802310770
-          Implemented here as the FULL energy balance of that paper (the earlier
-          "(simplified)" label in this header was wrong: the code solves the balance,
-          it does not use a simplified offset). Several of Liljegren's own
-          sub-parameterisations have been substituted — each substitution is flagged
-          at the function or constant concerned.
+  T_nwb : Liljegren et al. (2008), the WICK energy balance (`Twb(..., rad=1)` in the
+          reference C code).  See `compute_tnwb`.
+  T_psy : the same balance with the radiative term switched off (`rad=0`) — this is the
+          psychrometric wet bulb, used for the indoor WBGT where there is no solar load.
+  T_g   : Liljegren et al. (2008), the GLOBE energy balance.  See `compute_tg`.
   T_r   : ISO 7726:1998 — mean radiant temperature from globe temperature
           (forced-convection form). Real, and used as written.
   WBGT  : ISO 7243:2017 weightings (above).
   MRT for the thermoregulation models: `mrt_from_solar()` — HeatSafe's own formula,
           not from any standard. See its docstring.
+
+PRIMARY SOURCE, used for both sensors:
+  Liljegren JC, Carhart RA, Lawday P, Tschopp S, Sharp R (2008). "Modeling the wet bulb
+  globe temperature using standard meteorological measurements."  J Occup Environ Hyg
+  5(10):645-655.  DOI 10.1080/15459620802310770  (verified against CrossRef).
+  Transcribed from that paper's reference implementation (Argonne National Laboratory,
+  `wbgt.c` / `wbgt.h`), function by function and constant by constant.
+
+THE ONE DELIBERATE DEPARTURE — the globe diameter.  Liljegren's model and its RMS-error
+statistics are for a 50.8 mm (2-inch) globe.  HeatSafe uses the 150 mm globe that ISO
+7243:2017 and ISO 7726:1998 actually specify.  The energy balance is general in diameter
+(it enters only through the Ranz-Marshall Nusselt number), so the substitution is sound,
+but Liljegren's validation does NOT carry over to it: a larger globe has a lower
+convective coefficient and therefore runs HOTTER in sun.  Unvalidated at 150 mm.
+The wick geometry (D = 7 mm, L = 25.4 mm) is Liljegren's, unchanged.
 """
 
 import math
 
 
-def compute_tnwb(ta: float, rh: float) -> float:
-    """
-    PSYCHROMETRIC wet-bulb temperature (°C) — Stull (2011).
+# ---------------------------------------------------------------------------
+# Liljegren (2008) constants — transcribed from the reference implementation's
+# wbgt.h, name for name.  Both the wick and the globe balance use these.
+# ---------------------------------------------------------------------------
+_SOLAR_CONST = 1367.0     # SOLAR_CONST
+_STEFAN = 5.6696e-8       # STEFANB.  Liljegren's value, kept verbatim rather than the
+                          # newer CODATA 5.670374e-8; the 0.01 % difference is immaterial
+                          # but using his keeps the transcription exact.
+_CP = 1003.5              # Cp   — heat capacity of dry air at constant pressure (J/kg/K)
+_M_AIR = 28.97            # M_AIR  (g/mol)
+_M_H2O = 18.015           # M_H2O  (g/mol)
+_R_GAS = 8314.34          # R_GAS  (J/(kmol·K))
+_R_AIR = _R_GAS / _M_AIR  # R_AIR
+_RATIO = _CP * _M_AIR / _M_H2O   # RATIO
+_PR = _CP / (_CP + 1.25 * _R_AIR)  # Pr — Prandtl number (~0.71)
 
-    Source: Stull R (2011). "Wet-bulb temperature from relative humidity and air
-    temperature." J Appl Meteorol Climatol 50(11):2267-2269.
-    DOI 10.1175/JAMC-D-11-0143.1  (verified against CrossRef)
-    The five coefficients below are that paper's regression, unmodified. Stull fitted
-    it to the thermodynamic (psychrometric) wet bulb at sea-level pressure, for
-    roughly -20…50 °C and 5…99 % RH.
+# Wick (natural wet bulb) — Liljegren's sensor geometry, unchanged.
+_EMIS_WICK = 0.95         # EMIS_WICK
+_ALB_WICK = 0.4           # ALB_WICK
+_D_WICK = 0.007           # D_WICK  (m)
+_L_WICK = 0.0254          # L_WICK  (m)
 
-    WHAT THIS IS NOT: despite the function name (kept for API compatibility), this is
-    NOT the natural wet-bulb temperature t_nw that ISO 7243 requires for WBGT. t_nw is
-    measured on an unaspirated wetted wick exposed to the ambient wind and radiation;
-    this function receives neither wind nor irradiance, and cannot represent them.
-    Because the natural wet bulb exceeds the psychrometric wet bulb outdoors in sun and
-    light wind, and because it carries 0.70 of the WBGT weight, substituting this value
-    biases outdoor WBGT LOW — the tool under-states heat strain. (Liljegren et al. 2008
-    also publish a wick energy balance for t_nw, using wind, solar and fdir; it is not
-    implemented here.)
-      NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+# Globe.
+_EMIS_GLOBE = 0.95        # EMIS_GLOBE
+_ALB_GLOBE = 0.05         # ALB_GLOBE
+_DIAM_GLOBE = 0.15        # DEPARTURE: Liljegren's D_GLOBE = 0.0508 m (2-inch globe).
+                          # 150 mm is the globe ISO 7243:2017 / ISO 7726:1998 specify, and
+                          # is what HeatSafe models.  The balance is general in diameter
+                          # (it enters only via the Ranz-Marshall Nusselt number), but
+                          # Liljegren's RMS-error statistics do NOT carry over: a larger
+                          # globe convects less and so runs HOTTER in sun.  Unvalidated.
 
-    The formula is empirical with coefficients fitted so that math.atan()
-    (radians output, max ≈ π/2 ≈ 1.57) gives physically correct results.
-    Do NOT convert to degrees — that would multiply terms by ~57 and yield
-    thousands of degrees.
+# Surface.
+_EMIS_SFC = 0.999         # EMIS_SFC
+_ALB_SFC = 0.45           # ALB_SFC — a single fixed value in the source model, bright for
+                          # grass/asphalt.  Not a per-surface lookup, in Liljegren or here.
 
-    Args:
-        ta: Air temperature (°C)
-        rh: Relative humidity (%)
+# Computational limits — Liljegren's.
+_CZA_MIN = 0.00873        # CZA_MIN
+_NORMSOLAR_MAX = 0.85     # NORMSOLAR_MAX
+_MIN_SPEED = 0.13         # MIN_SPEED  (m/s)
+_CONVERGENCE = 0.02       # CONVERGENCE (K)
+_MAX_ITER = 500           # MAX_ITER
 
-    Returns:
-        Psychrometric wet-bulb temperature (°C), returned in the t_nwb slot.
-    """
-    tnwb = (
-        ta * math.atan(0.151977 * (rh + 8.313659) ** 0.5)
-        + math.atan(ta + rh)
-        - math.atan(rh - 1.676331)
-        + 0.00391838 * rh ** 1.5 * math.atan(0.023101 * rh)
-        - 4.686035
-    )
-    return tnwb
-
-
-# --- Black-globe energy-balance constants ---
-# Liljegren JC, Carhart RA, Lawday P, Tschopp S, Sharp R (2008), J Occup Environ Hyg
-# 5(10):645-655, DOI 10.1080/15459620802310770, and its reference implementation
-# (wbgt.h / wbgt.c). Values checked line-by-line against that header; where HeatSafe
-# departs from it, the departure is stated.
-_SOLAR_CONST = 1367.0     # solar constant (W/m²) — Liljegren SOLAR_CONST = 1367.
-_STEFAN = 5.670374e-8     # Stefan–Boltzmann (W/m²·K⁴) — CODATA value. Liljegren's code
-                          # uses the older 5.6696e-8; the 0.01 % difference is immaterial.
-_EMIS_GLOBE = 0.95        # black-globe longwave emissivity — Liljegren EMIS_GLOBE = 0.95.
-_ALB_GLOBE = 0.05         # black-globe shortwave albedo — Liljegren ALB_GLOBE = 0.05.
-_EMIS_SFC = 0.999         # ground longwave emissivity — Liljegren EMIS_SFC = 0.999.
-_ALB_SFC = 0.45           # ground shortwave albedo — Liljegren ALB_SFC = 0.45 (a single
-                          # fixed value in the source model; it is bright for grass/asphalt
-                          # and is NOT a per-surface lookup, in Liljegren or here).
-_DIAM_GLOBE = 0.15        # 150 mm globe (m) — the standard globe of ISO 7243:2017 /
-                          # ISO 7726:1998. DEPARTURE FROM LILJEGREN: the source model uses
-                          # D_GLOBE = 0.0508 m (2-inch globe) and its RMS-error statistics
-                          # were established for that sensor. The energy balance is general
-                          # in diameter (it enters only through the Ranz–Marshall Nusselt
-                          # number), and 150 mm is what the WBGT standard specifies, so the
-                          # substitution is deliberate — but Liljegren's validation does not
-                          # carry over to it. A larger globe has a lower convective
-                          # coefficient and therefore runs HOTTER in sun. Unvalidated here.
 # HeatSafe's own default cosine of the solar zenith angle (~40° zenith), used only for
-# MANUAL solar entry when no sun position is known. NOT from ISO 7243, ISO 7726 or
-# Liljegren (2008): none of them defines a default sun position — Liljegren takes cza as a
-# required input, computed from date/time/latitude/longitude. Chosen because it represents a
-# moderately high clear-day sun and keeps manual entry to a single "solar W/m²" number.
-# It is load-bearing: cza drives the direct-beam projection 1/(2·cza), so a lower sun would
-# raise T_g and a higher sun would lower it. Unvalidated.
+# MANUAL solar entry when no sun position is known.  NOT from ISO 7243, ISO 7726 or
+# Liljegren, none of which defines a default sun position — Liljegren takes cza as a
+# required input computed from date/time/latitude/longitude.  Chosen because it represents
+# a moderately high clear-day sun and keeps manual entry to a single "solar W/m²" number.
+# It is LOAD-BEARING for both sensors: cza drives the direct-beam projection (1/(2·cza) on
+# the globe, tan(Z)/π on the wick).  Unvalidated.
 #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 _DEFAULT_CZA = 0.77
 
+# Standard sea-level pressure (hPa).  Liljegren takes barometric pressure as an input;
+# HeatSafe does not collect it, so sea level is assumed.  At 1500 m (~845 hPa) the wick's
+# evaporation term changes by a few per cent.  HeatSafe's assumption.
+_PAIR_HPA = 1013.25
 
-def _vapor_pressure_hpa(ta: float, rh: float) -> float:
+
+# ---------------------------------------------------------------------------
+# Liljegren's air-property sub-models.  These replace the substituted versions
+# HeatSafe used until v1.2.0 (Sutherland viscosity, an unsourced thermal-conductivity
+# fit, Pr = 0.71, Alduchov-Eskridge saturation pressure, and Erbs for the direct-beam
+# fraction).  Each substitution was individually small, but they were applied to the
+# globe only — so the globe and the wick would have answered the same physical question
+# two different ways.  All four are now Liljegren's, shared by both sensors.
+# ---------------------------------------------------------------------------
+
+def _esat_hpa(tk: float) -> float:
+    """Saturation vapour pressure over liquid water (hPa), at temperature `tk` in KELVIN.
+
+    Liljegren's `esat(tk, 0)`: a Buck-type form with his 1.004 moist-air enhancement
+    factor.  Coefficients 6.1121 / 17.502 / 32.18 are his, unmodified.
     """
-    Ambient water-vapour partial pressure (hPa).
+    y = (tk - 273.15) / (tk - 32.18)
+    return 1.004 * 6.1121 * math.exp(17.502 * y)
 
-    Saturation pressure from the improved Magnus form of Alduchov OA & Eskridge RE
-    (1996), "Improved Magnus form approximation of saturation vapor pressure",
-    J Appl Meteorol 35(4):601-609,
-    DOI 10.1175/1520-0450(1996)035<0601:IMFAOS>2.0.CO;2  (verified against CrossRef) —
-    that paper is the source of the coefficients 6.1094 / 17.625 / 243.04 used here.
 
-    DEPARTURE FROM LILJEGREN: the Liljegren reference code uses a Buck-type saturation
-    formula (6.1121·exp(17.502·(T−273.15)/(T−32.18)), times a 1.004 enhancement factor)
-    rather than this one. Over the ambient range the two agree to well under 1 %, but
-    this is a substitution, not a reproduction of the cited globe model.
+def _emis_atm(tk: float, rh_frac: float) -> float:
+    """Clear-sky atmospheric emissivity — Liljegren's `emis_atm`: 0.575·e^0.143.
+
+    `tk` in KELVIN, `rh_frac` as a FRACTION (0-1), matching his call convention
+    (`e = rh * esat(Tair, 0)`).  Liljegren applies no ceiling and none is applied here:
+    the ceiling HeatSafe used to impose was its own, and it bound above ~48 hPa of vapour
+    pressure (roughly 35 °C at 87 % RH), suppressing incoming longwave exactly in the hot
+    humid conditions that matter most.
     """
-    es = 6.1094 * math.exp(17.625 * ta / (ta + 243.04))  # saturation, hPa
-    return es * rh / 100.0
+    e = rh_frac * _esat_hpa(tk)
+    return 0.575 * e ** 0.143
 
 
-def _emis_atm(ta: float, rh: float) -> float:
+def _viscosity(tk: float) -> float:
+    """Dynamic viscosity of air (kg/m/s) — Liljegren's `viscosity`, a Chapman-Enskog
+    expression with sigma = 3.617 Å and eps/kappa = 97 K (Bird, Stewart & Lightfoot)."""
+    tr = tk / 97.0
+    omega = (tr - 2.9) / 0.4 * (-0.034) + 1.048
+    return 2.6693e-6 * math.sqrt(_M_AIR * tk) / (3.617 ** 2 * omega)
+
+
+def _thermal_cond(tk: float) -> float:
+    """Thermal conductivity of air (W/m/K) — Liljegren's `thermal_cond`:
+    k = (Cp + 1.25·R_air)·mu(T)."""
+    return (_CP + 1.25 * _R_AIR) * _viscosity(tk)
+
+
+def _diffusivity(tk: float, pair_hpa: float) -> float:
+    """Water-vapour diffusivity in air (m²/s) — Liljegren's `diffusivity`, a
+    corresponding-states correlation.  Every constant below is his."""
+    pcrit13 = (36.4 * 218.0) ** (1.0 / 3.0)
+    tcrit512 = (132.0 * 647.3) ** (5.0 / 12.0)
+    tcrit12 = math.sqrt(132.0 * 647.3)
+    mmix = math.sqrt(1.0 / _M_AIR + 1.0 / _M_H2O)
+    patm = pair_hpa / 1013.25
+    return 3.640e-4 * (tk / tcrit12) ** 2.334 * pcrit13 * tcrit512 * mmix / patm * 1e-4
+
+
+def _evap(tk: float) -> float:
+    """Latent heat of vaporisation of water (J/kg) — Liljegren's `evap`, a linear fit."""
+    return (313.15 - tk) / 30.0 * (-71100.0) + 2.4073e6
+
+
+def _dew_point_k(e_hpa: float) -> float:
+    """Dew-point temperature (K) from vapour pressure (hPa) — Liljegren's `dew_point`.
+    Used only as the wick solver's first guess."""
+    z = math.log(e_hpa / (6.1121 * 1.004))
+    return 273.15 + 240.97 * z / (17.502 - z)
+
+
+def _h_cylinder_in_air(tk: float, va: float, pair_hpa: float) -> float:
+    """Convective heat-transfer coefficient for the WICK, a cylinder in cross-flow
+    (W/m²·K) — Liljegren's `h_cylinder_in_air`.
+
+    Nu = 0.281·Re^0.6·Pr^0.44, the correlation of Bedingfield & Drew, with his
+    parameters a = 0.56, b = 0.281, c = 0.4.  Wind floor MIN_SPEED = 0.13 m/s.
     """
-    Clear-sky atmospheric emissivity: 0.575·e^(1/7), e = vapour pressure in hPa.
+    density = pair_hpa * 100.0 / (_R_AIR * tk)
+    re = max(va, _MIN_SPEED) * density * _D_WICK / _viscosity(tk)
+    nu = 0.281 * re ** (1.0 - 0.4) * _PR ** (1.0 - 0.56)
+    return nu * _thermal_cond(tk) / _D_WICK
 
-    This power law is the one used in Liljegren et al. (2008) (their code:
-    ``emis_atm = 0.575 * pow(e, 0.143)``, attributed there to Oke's Boundary Layer
-    Climates); 0.143 ≈ 1/7, so the exponent here is Liljegren's.
 
-    The min(1.0, …) ceiling is HeatSafe's own addition — Liljegren applies no cap.
-    It is a physical bound (emissivity cannot exceed 1) and it does bind in practice:
-    the bare power law crosses 1.0 at a vapour pressure of ~48 hPa, i.e. around 35 °C at
-    ~87 % RH and above. Where it binds, incoming longwave — and hence T_g — is slightly
-    lower than the uncapped Liljegren formula would give. Kept because ε > 1 is
-    unphysical; not a value taken from any standard.
+def _h_sphere_in_air(tk: float, va: float, pair_hpa: float, diam: float) -> float:
+    """Convective heat-transfer coefficient for the GLOBE, a sphere (W/m²·K) —
+    Liljegren's `h_sphere_in_air`.  Ranz-Marshall: Nu = 2 + 0.6·Re^0.5·Pr^(1/3).
+
+    Identical in form to what HeatSafe used before, but now built from Liljegren's own
+    viscosity / conductivity / Prandtl sub-models rather than substituted ones.
     """
-    return min(1.0, 0.575 * _vapor_pressure_hpa(ta, rh) ** (1.0 / 7.0))
-
-
-def _h_globe(ta_film: float, va: float, diam: float) -> float:
-    """
-    Convective heat-transfer coefficient for a sphere (W/m²·K).
-
-    Nusselt correlation Nu = 2 + 0.6·Re^0.5·Pr^(1/3) — Ranz WE & Marshall WR (1952),
-    "Evaporation from drops", Chem Eng Prog 48:141-146 and 173-180 (a trade journal;
-    it has no DOI — none is asserted). This is the same correlation Liljegren et al.
-    (2008) use in ``h_sphere_in_air``, evaluated (as they do) at the film temperature,
-    the mean of globe and air temperature. The wind floor of 0.13 m/s is Liljegren's
-    MIN_SPEED = 0.13.
-
-    DEPARTURES FROM LILJEGREN, all in the air-property sub-models:
-      * viscosity — Sutherland's law is used here; Liljegren uses a Chapman–Enskog
-        expression (Bird, Stewart & Lightfoot). The two agree to ~1 % near 300 K.
-      * thermal conductivity — the fit k = 2.6244e-2·(T/300)^0.8646 is used here.
-        Source not identified. Inherited from the RegulHeat predecessor; provenance
-        unverified. Liljegren instead computes k = (c_p + 1.25·R_air)·μ(T), which gives
-        ≈2.5e-2 W/m·K at 300 K, about 4 % below the value used here.
-      * Prandtl number — 0.71 is used here; Liljegren computes
-        Pr = c_p/(c_p + 1.25·R_air) ≈ 0.737. Entering as Pr^(1/3), this changes the
-        forced-convection term by ~1 %.
-    None of these is attributable to ISO 7243 or ISO 7726, which specify the globe
-    sensor, not a convection sub-model.
-    """
-    T = ta_film + 273.15
-    visc = 1.458e-6 * T ** 1.5 / (T + 110.4)          # dynamic viscosity, Sutherland
-    k = 2.6244e-2 * (T / 300.0) ** 0.8646             # thermal conductivity (W/m·K); source unverified
-    density = 101325.0 / (287.05 * T)                 # ideal gas at ~1 atm
-    re = max(va, 0.13) * density * diam / visc        # Reynolds; wind floor = Liljegren MIN_SPEED
-    nu = 2.0 + 0.6 * math.sqrt(re) * 0.71 ** (1.0 / 3.0)  # Nusselt, Ranz–Marshall; Pr=0.71 (Liljegren: ≈0.737)
-    return nu * k / diam
+    density = pair_hpa * 100.0 / (_R_AIR * tk)
+    re = max(va, _MIN_SPEED) * density * diam / _viscosity(tk)
+    nu = 2.0 + 0.6 * math.sqrt(re) * _PR ** 0.3333
+    return nu * _thermal_cond(tk) / diam
 
 
 def _est_fdir(solar: float, cza: float) -> float:
-    """
-    Direct-beam fraction of global horizontal solar irradiance.
+    """Direct-beam fraction of global horizontal irradiance — Liljegren's own.
 
-    Uses the diffuse-fraction correlation of Erbs DG, Klein SA & Duffie JA (1982),
-    "Estimation of the diffuse radiation fraction for hourly, daily and monthly-average
-    global radiation", Solar Energy 28(4):293-302, DOI 10.1016/0038-092X(82)90302-4
-    (verified against CrossRef). The three branches and every coefficient below are
-    Erbs's, unmodified; the direct-beam fraction is returned as 1 − diffuse fraction.
+    From `calc_solar_parameters`:
+        normsolar = min(solar / (SOLAR_CONST·cza), NORMSOLAR_MAX)
+        fdir      = exp(3 − 1.34·normsolar − 1.65/normsolar),  clipped to [0, 0.9]
 
-    DEPARTURE FROM LILJEGREN: Liljegren et al. (2008) do NOT use Erbs. Their code
-    derives fdir from the clear-sky ratio with fdir = exp(3 − 1.34·n − 1.65/n), clipped
-    to [0, 0.9], and clips the clear-sky ratio itself at NORMSOLAR_MAX = 0.85 with a
-    low-sun cutoff of CZA_MIN = 0.00873. HeatSafe substitutes Erbs, clips fdir to
-    [0, 1] and (in compute_tg) clips the clear-sky ratio at 1.0 with a cza floor of
-    0.02. Allowing the ratio up to 1.0 admits up to ~18 % more irradiance than the
-    source model at the clear-sky limit, which makes T_g — and so WBGT — HIGHER than
-    Liljegren's would be there. Both the substitution and the guard values are
-    HeatSafe's own choices; they are unvalidated.
+    Until v1.2.0 HeatSafe substituted the Erbs et al. (1982) diffuse-fraction
+    correlation here and capped the clear-sky ratio at 1.0 rather than Liljegren's 0.85,
+    admitting up to ~18 % more irradiance than the source model at the clear-sky limit.
+    Both the correlation and the cap are now his.
     """
-    if cza <= 0.02 or solar <= 0:
+    if cza <= _CZA_MIN or solar <= 0.0:
         return 0.0
-    s0 = _SOLAR_CONST * cza                    # extraterrestrial on a horizontal surface
-    kt = min(solar / s0, 1.0) if s0 > 0 else 0.0
-    if kt <= 0.22:
-        fd = 1.0 - 0.09 * kt
-    elif kt <= 0.80:
-        fd = 0.9511 - 0.1604 * kt + 4.388 * kt ** 2 - 16.638 * kt ** 3 + 12.336 * kt ** 4
-    else:
-        fd = 0.165
-    return max(0.0, min(1.0, 1.0 - fd))
+    toasolar = _SOLAR_CONST * cza
+    normsolar = min(solar / toasolar, _NORMSOLAR_MAX)
+    if normsolar <= 0.0:
+        return 0.0
+    fdir = math.exp(3.0 - 1.34 * normsolar - 1.65 / normsolar)
+    return max(0.0, min(fdir, 0.9))
+
+
+def compute_tnwb(ta: float, rh: float,
+                 solar: float = 0.0, va: float = 0.0,
+                 cza: float | None = None, fdir: float | None = None,
+                 rad: bool = True, pair_hpa: float = _PAIR_HPA) -> float:
+    """
+    NATURAL wet-bulb temperature (°C) — Liljegren et al. (2008) wick energy balance.
+
+    This is the t_nw that ISO 7243 actually requires: a wetted, unaspirated wick exposed
+    to the site's real wind and radiation.  It carries 0.70 of the outdoor WBGT weight.
+
+    The balance (Liljegren's `Twb`, transcribed term for term):
+
+        Tw = Ta − (L(Tref)/RATIO)·((e_wick − e_air)/(P − e_wick))·(Pr/Sc)^0.56
+             + rad·(F_atm / h)
+
+        F_atm = σ·ε_wick·[ ½·(ε_atm·Ta⁴ + ε_sfc·Tsfc⁴) − Tw⁴ ]                (longwave)
+              + (1 − α_wick)·S·[ (1 − fdir)·(1 + ¼·D/L)
+                                 + fdir·(tan(Z)/π + ¼·D/L) + α_sfc ]         (shortwave)
+
+    The evaporative term is the psychrometric depression; F_atm/h is the radiative
+    heating that makes the NATURAL wet bulb exceed the psychrometric one.  With `rad`
+    False the radiative term is dropped and this returns the PSYCHROMETRIC wet bulb —
+    which is exactly what Liljegren's own code does (`Twb(..., 0)`), and is what the
+    indoor WBGT uses.
+
+    UNTIL v1.2.0 THIS FUNCTION WAS `compute_tnwb(ta, rh)` — Stull's (2011) psychrometric
+    regression, with no wind and no irradiance argument.  It could not represent the
+    natural wet bulb even in principle, and it sat frozen across the entire solar range
+    while carrying 70 % of the outdoor WBGT weight.  See the module docstring.
+
+    Solver: Liljegren's under-relaxed fixed-point iteration (x <- 0.9·x + 0.1·x_new),
+    first guess = dew point, CONVERGENCE = 0.02 K, MAX_ITER = 500 — his, unchanged.
+
+    Args:
+        ta       : Air temperature (°C)
+        rh       : Relative humidity (%)
+        solar    : Global horizontal solar irradiance (W/m²).  0 indoors / in shade.
+        va       : Wind speed (m/s).  Floored at MIN_SPEED = 0.13 m/s.
+        cza      : Cosine of the solar zenith angle.  None → HeatSafe's _DEFAULT_CZA
+                   (not a value from any standard — see that constant).
+        fdir     : Direct-beam fraction.  None → Liljegren's own estimate from solar/cza.
+        rad      : True → natural wet bulb (radiative term ON).  False → psychrometric.
+        pair_hpa : Barometric pressure (hPa).  Defaults to sea level; see _PAIR_HPA.
+
+    Returns:
+        t_nw (°C) if rad, else the psychrometric wet bulb (°C).
+    """
+    solar = max(0.0, solar)
+    rh_frac = min(max(rh / 100.0, 0.0), 1.0)
+    if cza is None:
+        cza = _DEFAULT_CZA
+    cza = max(cza, _CZA_MIN)
+    if fdir is None:
+        fdir = _est_fdir(solar, cza)
+
+    ta_k = ta + 273.15
+    tsfc_k = ta_k                       # Liljegren's assumption: surface ≈ air
+    sza = math.acos(min(1.0, max(-1.0, cza)))
+    e_air = rh_frac * _esat_hpa(ta_k)   # ambient vapour pressure (hPa)
+
+    # Shortwave absorbed by the wick — independent of Tw, so hoisted out of the loop.
+    sw = (1.0 - _ALB_WICK) * solar * (
+        (1.0 - fdir) * (1.0 + 0.25 * _D_WICK / _L_WICK)
+        + fdir * (math.tan(sza) / math.pi + 0.25 * _D_WICK / _L_WICK)
+        + _ALB_SFC
+    )
+    lw_in = 0.5 * (_emis_atm(ta_k, rh_frac) * ta_k ** 4 + _EMIS_SFC * tsfc_k ** 4)
+    irad = 1.0 if rad else 0.0
+
+    tw_k = _dew_point_k(max(e_air, 1e-3))   # Liljegren's first guess
+    tw_new = tw_k
+    for _ in range(_MAX_ITER):
+        t_ref = 0.5 * (tw_k + ta_k)         # properties at the mean of wick and air
+        h = _h_cylinder_in_air(t_ref, va, pair_hpa)
+        f_atm = _STEFAN * _EMIS_WICK * (lw_in - tw_k ** 4) + sw
+        e_wick = _esat_hpa(tw_k)
+        density = pair_hpa * 100.0 / (_R_AIR * t_ref)
+        sc = _viscosity(t_ref) / (density * _diffusivity(t_ref, pair_hpa))
+        tw_new = (
+            ta_k
+            - _evap(t_ref) / _RATIO
+            * (e_wick - e_air) / (pair_hpa - e_wick)
+            * (_PR / sc) ** 0.56
+            + f_atm / h * irad
+        )
+        if abs(tw_new - tw_k) < _CONVERGENCE:
+            tw_k = tw_new
+            break
+        tw_k = 0.9 * tw_k + 0.1 * tw_new    # Liljegren's under-relaxation
+    return tw_k - 273.15
 
 
 def compute_tg(ta: float, solar: float, va: float,
@@ -286,17 +391,18 @@ def compute_tg(ta: float, solar: float, va: float,
         return ta  # no shortwave load → globe assumed to equilibrate to air temperature
     if cza is None:
         cza = _DEFAULT_CZA
-    cza = max(cza, 0.02)  # HeatSafe floor; Liljegren's cutoff is CZA_MIN = 0.00873
+    cza = max(cza, _CZA_MIN)          # Liljegren's cutoff (was HeatSafe's own 0.02)
     if fdir is None:
         fdir = _est_fdir(solar, cza)
-    # Cap the beam at the clear-sky maximum on a horizontal surface. HeatSafe caps the
-    # clear-sky ratio at 1.0; Liljegren caps it at NORMSOLAR_MAX = 0.85, so this admits
-    # up to ~18 % more irradiance than the source model. Our choice, unvalidated.
-    solar = min(solar, _SOLAR_CONST * cza)
+    # Cap the beam at Liljegren's clear-sky maximum (NORMSOLAR_MAX = 0.85 of the
+    # top-of-atmosphere horizontal irradiance).  HeatSafe used to cap at 1.0, admitting
+    # up to ~18 % more irradiance than the source model.
+    solar = min(solar, _NORMSOLAR_MAX * _SOLAR_CONST * cza)
 
+    rh_frac = min(max(rh / 100.0, 0.0), 1.0)
     ta_k = ta + 273.15
     tsfc_k = ta_k  # surface temperature ≈ air temperature (Liljegren assumption)
-    ea = _emis_atm(ta, rh)
+    ea = _emis_atm(ta_k, rh_frac)
     sw = 0.5 * solar * (1.0 - _ALB_GLOBE) * (fdir * (1.0 / (2.0 * cza) - 1.0) + 1.0 + alb_sfc)
 
     # Balance:  εg·σ·Tg⁴ + h·Tg = εg·σ·A + h·Ta   (both LHS terms rise with Tg → one
@@ -307,7 +413,7 @@ def compute_tg(ta: float, solar: float, va: float,
     a_lw_sw = 0.5 * (ea * ta_k ** 4 + _EMIS_SFC * tsfc_k ** 4) + sw / (_EMIS_GLOBE * _STEFAN)
     tg_k = ta_k
     for _ in range(50):
-        h = _h_globe(0.5 * ((tg_k - 273.15) + ta), va, _DIAM_GLOBE)
+        h = _h_sphere_in_air(0.5 * (tg_k + ta_k), va, _PAIR_HPA, _DIAM_GLOBE)
         b = h / (_EMIS_GLOBE * _STEFAN)
         c = a_lw_sw + b * ta_k          # target: x⁴ + b·x = c
         x = tg_k
@@ -448,13 +554,13 @@ def compute_wbgt_outdoor(ta: float, rh: float,
     Weighting (ISO 7243:2017, environments with solar load), used unchanged:
         WBGT = 0.7 · t_nw + 0.2 · t_g + 0.1 · t_a
 
-    KNOWN LOW BIAS: the 0.7-weighted term supplied here is the PSYCHROMETRIC wet bulb
-    (Stull 2011), not the NATURAL wet bulb t_nw that ISO 7243 defines — see
-    ``compute_tnwb``. The natural wet bulb responds to wind and radiation and runs
-    warmer outdoors; substituting the psychrometric value makes this WBGT read LOW,
-    i.e. it under-states heat strain, and it is the dominant term. The globe term is a
-    genuine Liljegren (2008) solve and is fine.
-      NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+    LOW BIAS FIXED IN v1.2.0. The 0.7-weighted term is now the NATURAL wet bulb — the
+    Liljegren (2008) wick balance, driven by the same wind, irradiance, zenith angle and
+    direct-beam fraction as the globe. Until v1.2.0 it was Stull's PSYCHROMETRIC wet bulb,
+    which takes neither wind nor sun; it therefore sat frozen across the entire solar
+    range while carrying 70 % of this formula's weight, and outdoor WBGT read LOW.
+    Expect this function to return HIGHER values in sun than v1.1.0 did. That is the fix,
+    not a regression.
 
     Args:
         ta           : Air temperature (°C)
@@ -462,16 +568,23 @@ def compute_wbgt_outdoor(ta: float, rh: float,
         solar        : Global horizontal solar irradiance (W/m²)
         va           : Wind speed (m/s)
         tg_override  : If provided, use this T_g directly (lab/measured globe).
-        solar_zenith : Solar zenith angle (degrees) driving the Liljegren globe.
-                       None → HeatSafe's own default sun position (see _DEFAULT_CZA);
-                       no standard supplies such a default.
+                       Note this overrides only the GLOBE; the wick is still computed,
+                       since ISO 7243 needs both and they are different sensors.
+        solar_zenith : Solar zenith angle (degrees), driving the direct-beam projection
+                       on BOTH sensors. None → HeatSafe's own default sun position
+                       (see _DEFAULT_CZA); no standard supplies such a default.
 
     Returns:
         dict with keys: wbgt, tnwb, tg, ta, mode
     """
-    tnwb = compute_tnwb(ta, rh)
     cza = None if solar_zenith is None else max(0.0, math.cos(math.radians(solar_zenith)))
-    tg = tg_override if tg_override is not None else compute_tg(ta, solar, va, rh=rh, cza=cza)
+    # One sun position and one direct-beam fraction, shared by both sensors — they are
+    # two instruments in the same radiation field and must not disagree about it.
+    cza_eff = _DEFAULT_CZA if cza is None else max(cza, _CZA_MIN)
+    fdir = _est_fdir(max(0.0, solar), cza_eff)
+    tnwb = compute_tnwb(ta, rh, solar=solar, va=va, cza=cza_eff, fdir=fdir, rad=True)
+    tg = (tg_override if tg_override is not None
+          else compute_tg(ta, solar, va, rh=rh, cza=cza_eff, fdir=fdir))
     wbgt = 0.7 * tnwb + 0.2 * tg + 0.1 * ta
     return {
         "wbgt": round(wbgt, 2),
@@ -490,16 +603,19 @@ def compute_wbgt_indoor(ta: float, rh: float,
     Weighting (ISO 7243:2017), used unchanged:
         WBGT = 0.7 · t_nw + 0.3 · t_g
 
-    Same substitution as outdoors: the 0.7 term is Stull's PSYCHROMETRIC wet bulb, not
-    the natural wet bulb ISO 7243 asks for (see ``compute_tnwb``). Indoors the gap is
-    smaller than in sun, but still one-signed: t_nw ≥ t_wb at low air movement, so this
-    reads LOW.
+    The 0.7 term is the PSYCHROMETRIC wet bulb — Liljegren's own wick balance with the
+    radiative term switched off (`rad=False`), which is exactly what his reference code
+    returns as `Tpsy`. That is the correct limit here: with no solar load and T_g = T_a
+    there is no radiant field for the wick to absorb, and the natural wet bulb converges
+    on the psychrometric one. It is computed from the same balance as the outdoor wick,
+    not from a separate regression, so the two cannot drift apart.
 
-    Second, separate assumption: with no measured globe, T_g defaults to T_a. ISO 7243
-    requires a measured globe indoors as well; assuming T_g = T_a asserts that there is
-    no radiant source in the room, which is false wherever there is machinery, an oven,
-    a furnace or a hot wall — exactly the indoor settings that matter. Where a radiant
-    source exists and is not measured, this also reads LOW. Pass ``tg_override`` with a
+    A REAL AND UNCHANGED ASSUMPTION: with no measured globe, T_g defaults to T_a. ISO 7243
+    requires a measured globe indoors as well; assuming T_g = T_a asserts that there is no
+    radiant source in the room, which is false wherever there is machinery, an oven, a
+    furnace or a hot wall — exactly the indoor settings that matter. Where a radiant source
+    exists and is not measured, this reads LOW, and the wet-bulb term will also be too low
+    because the wick is not seeing that radiant field either. Pass ``tg_override`` with a
     measured globe whenever one is available. HeatSafe's own default; unvalidated.
       NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 
@@ -511,7 +627,7 @@ def compute_wbgt_indoor(ta: float, rh: float,
     Returns:
         dict with keys: wbgt, tnwb, tg, ta, mode
     """
-    tnwb = compute_tnwb(ta, rh)
+    tnwb = compute_tnwb(ta, rh, solar=0.0, va=0.0, rad=False)
     # Indoor without a measured globe: assume T_g = T_a (i.e. no radiant source).
     # HeatSafe's assumption, not an ISO 7243 provision — see the docstring.
     tg = tg_override if tg_override is not None else ta

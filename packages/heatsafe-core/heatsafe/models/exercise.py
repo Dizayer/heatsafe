@@ -141,14 +141,43 @@ BIAS_CORRECTION = 0.18
 _TRE_CEILING = 42.0
 
 # Sport / athlete core-temperature alert thresholds (°C).
-# HeatSafe's own thresholds. NOT from ISO 7933:2004, which specifies a single maximum
-# rectal temperature as its PHS exposure-limit criterion rather than a graduated
-# caution/warning/danger scale, and NOT from any sports-medicine guideline — the
-# exertional-heat-stroke literature anchors on ~40 °C, not on these three values.
-# Chosen deliberately conservative: JOS-3's group-level limits of agreement are about
-# ±0.5 °C (Oyama 2023), so the tool cannot resolve the 39.5–40 °C region and must flag
-# early rather than pretend to that resolution. Unvalidated.
-SPORT_THRESHOLDS = (38.5, 39.0, 39.5)  # caution / warning / danger
+#
+# Until v1.2.0 these were 38.5 / 39.0 / 39.5, justified in this comment as
+# "deliberately conservative".  They were not conservative — they fired on normal
+# physiology, and a flag that fires on everyone carries no information:
+#
+#   * The IOC 2023 consensus statement describes the normal core-temperature plateau
+#     during exercise as "often ~38.5-39 °C".  The old CAUTION rung was the floor of
+#     that plateau and the old WARNING rung was its ceiling.
+#   * Byrne et al. (2006), Med Sci Sports Exerc 38(5):803-810: 18 soldiers ran a
+#     half-marathon in the heat; ALL were asymptomatic, and the LOWEST individual peak
+#     core temperature was 39.3 °C.  All three of the old tiers fired for the entire
+#     field, none of whom came to harm.
+#   * Base rate: at the Falmouth Road Race — the highest-EHS-incidence race on record —
+#     exertional heat stroke occurs in 2.13 per 1,000 runners (0.21%).  A 38.5 °C flag
+#     fires for roughly 1,000 per 1,000.  Positive predictive value is therefore about
+#     0.2%.  That is textbook alarm fatigue: it trains an athlete to dismiss the tool
+#     before it ever says anything true.
+#
+# The v1.2.0 ladder anchors on the only core temperatures in the athlete literature
+# that carry an evidentiary basis:
+#
+#   39.5 — CAUTION.  HeatSafe's own.  The top of the routinely-observed competition
+#          range: above the Byrne asymptomatic floor, below any diagnostic criterion.
+#          This is the one rung that is a judgement call, and it is labelled as one.
+#   40.0 — WARNING.  ACSM's exertional-heat-stroke core-temperature criterion.
+#   40.5 — DANGER.   The NATA and IOC exertional-heat-stroke criterion.
+#
+# TWO LIMITS ON WHAT THESE NUMBERS CAN MEAN, both of which the UI must respect:
+#
+#   (1) EHS is defined by CNS DYSFUNCTION plus hyperthermia.  Core temperature ALONE
+#       diagnoses nothing.  Crossing 40.5 °C in this model is not a diagnosis, and the
+#       tool must never imply that it is.
+#   (2) JOS-3's group-level limits of agreement are about ±0.5 °C (Oyama 2023), which
+#       is the same order as the gap between these rungs.  The model cannot actually
+#       resolve them for an individual.  This is disclosed in ENVELOPE (assess.py) and
+#       is the reason sport mode is labelled a screening tool, not a monitor.
+SPORT_THRESHOLDS = (39.5, 40.0, 40.5)  # caution / warning / danger
 
 # The 17 JOS-3 body segments (used to sum whole-body evaporative heat loss).
 _SEGMENTS = [

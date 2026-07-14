@@ -22,9 +22,6 @@ departures — each marked at its site below:
 * ``sp_heat`` uses 58.15 (not the reference program's 57.83) — NUMERIC DEFECT.
 * ``e_req`` omits the ``- d_stored_eq`` term present in both the ISO reference
   program and pythermalcomfort — NUMERIC DEFECT.
-* ``hc_dyn`` is hoisted out of the per-minute loop and evaluated at the initial
-  Tsk.  This copies pythermalcomfort's optimisation; the ISO reference program
-  re-evaluates it every minute from the current Tsk — NUMERIC DEFECT.
 * ``sw_max_factor`` (sex/age scaling of the sweat-rate ceiling) is a HeatSafe
   extension with no counterpart in ISO 7933.
 * ``_TRE_CEILING`` (42 °C clamp) is a HeatSafe guard with no counterpart in
@@ -256,19 +253,25 @@ def compute_iso_tre(
     c_res = 0.001516 * met_wm2 * (t_exp - ta)   # convective respiratory
     e_res = 0.00127 * met_wm2 * (59.34 + 0.53 * ta - 11.63 * p_a)  # evaporative
 
-    # Dynamic convective coefficient (ISO 7933:2004).
-    # DIVERGENCE: hc_dyn is computed ONCE here, from ``initial_skin_temp``.
-    # The ISO 7933:2004 reference program re-evaluates Hcdyn every minute from
-    # the *current* Tsk.  Hoisting it out of the loop copies pythermalcomfort,
-    # which does exactly the same in `_phs_optimized*` — so this file is
-    # faithful to its immediate source but not to the standard.  The error is
-    # nil whenever forced convection (z) dominates, and grows in still air.
-    # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+    # Dynamic convective coefficient (ISO 7933:2004):
+    #   Hcdyn = max(Hcnat, Hcforced)
+    #   Hcforced = 3.5 + 5.2*va   (va <= 1 m/s),   8.7*va^0.6   (va > 1 m/s)
+    #   Hcnat    = 2.38 * |Tsk - Ta|^0.25
+    #
+    # The forced term depends only on air velocity, so it is a loop invariant and is
+    # computed once, here.  The NATURAL term depends on the CURRENT skin temperature.
+    #
+    # Until v1.2.0 Hcnat was also evaluated here, once, from ``initial_skin_temp``,
+    # which froze hc_dyn for the entire run.  That copied pythermalcomfort's
+    # `_phs_optimized*`, which does the same — so the file was faithful to its
+    # immediate source but not to the standard.  ISO 7933:2004's reference program
+    # re-evaluates Hcdyn every minute from the current Tsk.  The error was nil
+    # wherever forced convection dominated and grew in still air, i.e. exactly the
+    # low-wind indoor case worker mode exists to assess.  Hcnat now moves into the
+    # loop (step 4a below).
     z = 3.5 + 5.2 * va_eff
     if va_eff > 1.0:
         z = 8.7 * va_eff ** 0.6
-    hc_nat = 2.38 * abs(initial_skin_temp - ta) ** 0.25
-    hc_dyn = max(hc_nat, z)
 
     # Radiative parameters (ISO 7933:2004).  a_r_du = 0.77 is the standard's
     # effective-radiating-area fraction for a STANDING subject (0.70 sitting,
@@ -351,6 +354,12 @@ def compute_iso_tre(
         # 3. Saturated vapour pressure at skin — the ISO 7933:2004 reference
         #    program's Psk expression (Magnus–Tetens form; see _p_sat_tetens).
         p_sk = _p_sat_tetens(t_sk)
+
+        # 4a. Dynamic convective coefficient — ISO 7933:2004 re-evaluates this every
+        #     minute from the CURRENT skin temperature.  The forced term ``z`` is a
+        #     loop invariant (see above); the natural-convection term is not.
+        hc_nat = 2.38 * abs(t_sk - ta) ** 0.25
+        hc_dyn = max(hc_nat, z)
 
         # 4. Clothing surface temperature — ISO 7933:2004 iterative solve.
         #    ISO's loop is unbounded (repeat-until |Tcl − Tcl1| ≤ 0.001); the

@@ -154,12 +154,28 @@ def test_sport_long_duration_flagged():
     assert any("Duration" in n for n in a.envelope_notes)
 
 
-def test_vigorous_pace_is_explicit_not_silent_default():
+def test_pace_penalty_rises_with_intensity():
+    """Heat must degrade HARD work more than light work, not less.
+
+    Until v1.2.0 _PACE_K ran backwards (light 0.008 > moderate 0.006 > vigorous 0.004),
+    so the tool asked for a SMALLER pace cut the harder you were working — and this test
+    asserted that ordering ("monotonic within the convention: light >= moderate >=
+    vigorous"), pinning the bug shut.
+
+    The physical-work-capacity literature has the opposite gradient: heat degrades
+    high-intensity work more (Foster et al. 2021, Int J Biometeorol 65(7):1215–1229,
+    DOI 10.1007/s00484-021-02105-0).  The three magnitudes are unchanged; only their
+    order was reversed.
+    """
     from heatsafe.models.recommendations import _PACE_K, pace_reduction_pct
     assert "vigorous" in _PACE_K
-    # monotonic within the convention: light >= moderate >= vigorous
-    assert (pace_reduction_pct(30, "light") >= pace_reduction_pct(30, "moderate")
-            >= pace_reduction_pct(30, "vigorous"))
+    light = pace_reduction_pct(30, "light")
+    moderate = pace_reduction_pct(30, "moderate")
+    vigorous = pace_reduction_pct(30, "vigorous")
+    assert light < moderate < vigorous, (
+        f"pace penalty must rise with intensity, got "
+        f"light={light}, moderate={moderate}, vigorous={vigorous}"
+    )
 
 
 def test_strain_index_uses_true_baseline():

@@ -42,12 +42,13 @@ angle) and is immaterial here, but it is a deviation from Spencer's corrected se
 ACCURACY. The "±0.5°" figure previously claimed in this header appears nowhere in the
 NOAA document, which quotes no accuracy at all for these equations. Source not
 identified. Inherited from the RegulHeat predecessor; provenance unverified. What can
-be said without a citation: this code applies no atmospheric-refraction correction, no
-observer-elevation or parallax correction, and no leap-year correction (see below), so
-it is a screening-grade sun position, not an ephemeris.
+be said without a citation: this code applies no atmospheric-refraction correction and
+no observer-elevation or parallax correction, so it is a screening-grade sun position,
+not an ephemeris.  (It does apply NOAA's leap-year rule; see ``cos_zenith``.)
 """
 from __future__ import annotations
 
+import calendar as _calendar
 import math
 from datetime import date as _date
 
@@ -77,14 +78,14 @@ def cos_zenith(lat: float, lon: float, date_iso: str, hour: float,
     doy = _day_of_year(date_iso)
     # Fractional year (radians) — NOAA "General Solar Position Calculations":
     #   gamma = 2*pi/365 * (day_of_year - 1 + (hr - 12)/24)
-    # LEAP YEARS: the NOAA document explicitly says "For leap years, use 366 instead of
-    # 365 in the denominator." This code always uses 365.0, so in a leap year gamma is
-    # slightly advanced (up to ~0.017 rad by 31 December, i.e. ~1° of fractional year,
-    # which feeds a declination error of a few tenths of a degree and a small shift in
-    # the equation of time). This is a departure from the cited source, and it changes
-    # cos(zenith) and hence the globe temperature.
-    #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-    gamma = 2.0 * math.pi / 365.0 * (doy - 1 + (hour - 12.0) / 24.0)
+    # NOAA's own text: "For leap years, use 366 instead of 365 in the denominator."
+    # Until v1.2.0 this always used 365.0, which in a leap year advanced gamma by up to
+    # ~0.017 rad by 31 December (~1 deg of fractional year), feeding a declination error
+    # of a few tenths of a degree and a small shift in the equation of time — and hence
+    # a shift in cos(zenith) and in the globe temperature.
+    year = int(date_iso.split("-")[0])
+    days_in_year = 366.0 if _calendar.isleap(year) else 365.0
+    gamma = 2.0 * math.pi / days_in_year * (doy - 1 + (hour - 12.0) / 24.0)
     # Equation of time (minutes) — NOAA, as above; the five coefficients are unmodified.
     # These are the Spencer (1971) Fourier coefficients as NOAA prints them, including
     # NOAA's leading 0.000075 (Spencer's own corrected value is 0.0000075 — see the

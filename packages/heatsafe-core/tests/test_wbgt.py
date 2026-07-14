@@ -9,49 +9,173 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import heatsafe.models.wbgt as wbgt_mod
 from heatsafe.models.wbgt import (
     compute_tnwb, compute_tg, compute_wbgt_outdoor, compute_wbgt_indoor,
-    compute_tr, mrt_from_solar,
+    compute_tr, mrt_from_solar, _est_fdir,
 )
 
 
 # ---------------------------------------------------------------------------
-# T_nwb — Stull (2011)
+# T_nwb — Liljegren et al. (2008) wetted-wick energy balance
+#
+# GROUND TRUTH. The expected values in test_tnwb_matches_liljegren_reference_code below
+# were produced by COMPILING AND RUNNING Liljegren's own reference C implementation
+# (Argonne National Laboratory, wbgt.c / wbgt.h) — not by reading the paper, and not
+# from any secondary source. They are what the reference model outputs.
 # ---------------------------------------------------------------------------
 
-def test_tnwb_typical_hot():
-    """Hot humid day: Ta=35, RH=60 → T_nwb should be ~28-30°C (published range)."""
-    result = compute_tnwb(ta=35.0, rh=60.0)
-    assert 26.0 < result < 31.0, f"Expected ~28-30°C, got {result}"
+def test_tnwb_matches_liljegren_reference_code():
+    """The wick must reproduce Liljegren's reference C implementation.
+
+    Six conditions spanning hot/humid, hot/dry, mild, calm and windy, in sun and in
+    shade. Tolerance is Liljegren's own CONVERGENCE constant (0.02 K) — i.e. we require
+    agreement to within the reference model's own convergence criterion.
+
+    This is the test the tool did not have. Until v1.2.0 the 0.7-weighted wet-bulb term
+    was Stull's psychrometric regression, which takes neither wind nor sun.
+    """
+    # (ta, rh, va, solar, cza, expected_Tnwb, expected_Tpsy) — from the compiled C.
+    cases = [
+        (35.0, 50.0, 1.0,  800.0, 0.77, 28.767, 25.925),
+        (35.0, 50.0, 1.0,    0.0, 0.77, 26.163, 25.925),
+        (30.0, 70.0, 0.5,  600.0, 0.60, 28.971, 25.402),
+        (40.0, 30.0, 3.0, 1000.0, 0.90, 26.485, 24.699),
+        (25.0, 60.0, 2.0,  300.0, 0.50, 20.734, 19.336),
+        (28.0, 40.0, 3.0,  600.0, 0.77, 20.166, 18.274),
+    ]
+    for ta, rh, va, solar, cza, want_nwb, want_psy in cases:
+        fdir = _est_fdir(solar, cza)
+        got_nwb = compute_tnwb(ta, rh, solar=solar, va=va, cza=cza, fdir=fdir, rad=True)
+        got_psy = compute_tnwb(ta, rh, solar=solar, va=va, cza=cza, fdir=fdir, rad=False)
+        assert abs(got_nwb - want_nwb) < 0.02, (
+            f"natural wet bulb at ta={ta}, rh={rh}, va={va}, solar={solar}: "
+            f"got {got_nwb:.3f}, Liljegren reference gives {want_nwb:.3f}"
+        )
+        assert abs(got_psy - want_psy) < 0.02, (
+            f"psychrometric wet bulb at ta={ta}, rh={rh}: "
+            f"got {got_psy:.3f}, Liljegren reference gives {want_psy:.3f}"
+        )
 
 
-def test_tnwb_cool_dry():
-    """Cool dry conditions: Ta=15, RH=30 → T_nwb should be ~8-10°C."""
-    result = compute_tnwb(ta=15.0, rh=30.0)
-    assert 6.0 < result < 12.0, f"Expected ~8-10°C, got {result}"
+def test_tnwb_responds_to_solar_load():
+    """THE REGRESSION THAT MATTERS. The natural wet bulb must rise with solar load.
+
+    The old Stull implementation took only (ta, rh), so T_nwb sat FROZEN at 26.60 °C as
+    irradiance went from 0 to 1000 W/m². It carries 0.70 of the outdoor WBGT weight, so
+    ~70 % of the headline number was structurally blind to the sun and outdoor WBGT read
+    LOW — under-stating strain in exactly the sunlit conditions the tool exists for.
+
+    A wet bulb that does not move when you turn the sun on is not a natural wet bulb.
+    """
+    vals = [compute_tnwb(35.0, 50.0, solar=s, va=1.0) for s in (0.0, 400.0, 800.0, 1000.0)]
+    assert vals == sorted(vals), f"T_nwb must be monotone in solar load, got {vals}"
+    assert vals[-1] - vals[0] > 2.0, (
+        f"T_nwb rose only {vals[-1] - vals[0]:.2f} °C from 0 to 1000 W/m² — "
+        f"the wick is not seeing the sun"
+    )
+
+
+def test_tnwb_responds_to_wind():
+    """The natural wet bulb must respond to wind — the other half of what Stull lacked.
+
+    Wind ventilates the wick, driving the natural wet bulb DOWN toward the psychrometric
+    value (more convective/evaporative exchange, less net radiative heating).
+    """
+    calm = compute_tnwb(35.0, 50.0, solar=800.0, va=0.3)
+    windy = compute_tnwb(35.0, 50.0, solar=800.0, va=5.0)
+    psy = compute_tnwb(35.0, 50.0, solar=800.0, va=5.0, rad=False)
+    assert windy < calm, f"wind must cool the wick: calm={calm:.2f}, windy={windy:.2f}"
+    assert windy > psy, "the natural wet bulb must still exceed the psychrometric one in sun"
+
+
+def test_tnwb_natural_exceeds_psychrometric_in_sun_and_converges_in_shade():
+    """t_nw > t_psy in sun; t_nw -> t_psy in shade.
+
+    This is precisely why the old shade-only validation passed while the model was wrong:
+    with no radiant load the two converge, so a shaded comparison cannot detect a missing
+    wick. They diverge in sun, and that is where the tool is used.
+    """
+    sun_n = compute_tnwb(35.0, 50.0, solar=800.0, va=1.0, rad=True)
+    sun_p = compute_tnwb(35.0, 50.0, solar=800.0, va=1.0, rad=False)
+    assert sun_n - sun_p > 1.0, f"in sun t_nw should clearly exceed t_psy: {sun_n} vs {sun_p}"
+
+    shade_n = compute_tnwb(35.0, 50.0, solar=0.0, va=1.0, rad=True)
+    shade_p = compute_tnwb(35.0, 50.0, solar=0.0, va=1.0, rad=False)
+    assert abs(shade_n - shade_p) < 0.5, (
+        f"in shade t_nw should converge on t_psy: {shade_n} vs {shade_p}"
+    )
 
 
 def test_tnwb_saturation():
-    """At 100% RH, T_nwb ≈ T_a (wet bulb = dry bulb when saturated)."""
+    """At 100% RH the wet bulb ≈ dry bulb (no evaporative depression left)."""
     ta = 25.0
-    result = compute_tnwb(ta=ta, rh=100.0)
-    assert abs(result - ta) < 2.0, f"At RH=100%, expected T_nwb ≈ {ta}, got {result}"
+    result = compute_tnwb(ta=ta, rh=100.0, solar=0.0, va=1.0, rad=False)
+    assert abs(result - ta) < 1.0, f"At RH=100%, expected T_wb ≈ {ta}, got {result}"
 
 
-def test_tnwb_uses_radians_not_degrees():
-    """
-    The Stull formula's coefficients are calibrated for math.atan() in radians.
-    Wrapping with math.degrees() would produce values in the thousands (e.g. ~1896°C).
-    Verify the result is physically plausible (well below 60°C).
-    """
-    result = compute_tnwb(ta=30.0, rh=70.0)
-    assert result < 60.0, f"Result {result}°C suggests degrees conversion error (should be ~25°C)"
-    assert result > 10.0, f"Result {result}°C is implausibly low for Ta=30, RH=70"
+def test_tnwb_cool_dry():
+    """Cool dry conditions: Ta=15, RH=30 → wet bulb well below air temperature."""
+    result = compute_tnwb(ta=15.0, rh=30.0, solar=0.0, va=1.0, rad=False)
+    assert 4.0 < result < 12.0, f"Expected ~6-9°C, got {result}"
 
 
 # ---------------------------------------------------------------------------
 # T_g — Liljegren et al. (2008), simplified
 # ---------------------------------------------------------------------------
+
+def test_tg_matches_liljegren_reference_code_at_his_globe_diameter():
+    """The globe balance must reproduce Liljegren's reference C — at HIS globe size.
+
+    HeatSafe models the 150 mm globe that ISO 7243:2017 / ISO 7726:1998 specify, whereas
+    Liljegren's model and its error statistics are for a 50.8 mm globe. That is a
+    deliberate, documented departure, so to test the ENERGY BALANCE itself we temporarily
+    substitute his diameter and require agreement with his code.
+
+    Expected values were produced by compiling and running his wbgt.c.
+    """
+    cases = [
+        # (ta, rh, va, solar, cza, expected_Tg at D=50.8mm)
+        (35.0, 50.0, 1.0,  800.0, 0.77, 53.333),
+        (30.0, 70.0, 0.5,  600.0, 0.60, 49.643),
+        (40.0, 30.0, 3.0, 1000.0, 0.90, 53.823),
+        (25.0, 60.0, 2.0,  300.0, 0.50, 31.345),
+        (28.0, 40.0, 3.0,  600.0, 0.77, 37.778),
+    ]
+    original = wbgt_mod._DIAM_GLOBE
+    try:
+        wbgt_mod._DIAM_GLOBE = 0.0508      # Liljegren's 2-inch globe
+        for ta, rh, va, solar, cza, want in cases:
+            got = compute_tg(ta, solar, va, rh=rh, cza=cza)
+            assert abs(got - want) < 0.02, (
+                f"globe at ta={ta}, solar={solar}, va={va}: got {got:.3f}, "
+                f"Liljegren reference gives {want:.3f}"
+            )
+    finally:
+        wbgt_mod._DIAM_GLOBE = original
+
+
+def test_iso_globe_runs_hotter_than_liljegrens_smaller_one():
+    """The 150 mm ISO globe must run HOTTER in sun than Liljegren's 50.8 mm globe.
+
+    A larger sphere has a lower convective heat-transfer coefficient, so it sheds less of
+    its absorbed shortwave to the air and equilibrates higher. This is the physical
+    consequence of HeatSafe's one deliberate departure from the source model, and it is
+    asserted rather than left implicit — Liljegren's RMS-error statistics do NOT carry
+    over to this diameter.
+    """
+    iso_globe = compute_tg(35.0, 800.0, 1.0, rh=50.0, cza=0.77)
+    original = wbgt_mod._DIAM_GLOBE
+    try:
+        wbgt_mod._DIAM_GLOBE = 0.0508
+        lilj_globe = compute_tg(35.0, 800.0, 1.0, rh=50.0, cza=0.77)
+    finally:
+        wbgt_mod._DIAM_GLOBE = original
+    assert iso_globe > lilj_globe + 3.0, (
+        f"150 mm globe ({iso_globe:.2f}) should run clearly hotter than 50.8 mm "
+        f"({lilj_globe:.2f})"
+    )
+
 
 def test_tg_zero_solar_equals_air():
     """No solar → the black globe equilibrates to air temperature (no phantom load).
