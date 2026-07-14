@@ -161,9 +161,44 @@ class Assessment:
         return asdict(self)
 
 
-def _envelope_notes(mode: str, m_wm2: float, duration_min: int, phs: PHSResult) -> list[str]:
+# Clothing ensembles ISO 7933:2004 explicitly puts OUTSIDE its own scope.
+#
+# The standard's Introduction is unambiguous (ISO 7933:2004(F), Introduction, para. 2):
+#
+#   "Dans sa forme actuelle, cette méthode d'évaluation ne peut pas être utilisée dans le
+#    cas du port de vêtements spéciaux de protection (vêtement réfléchissant, réfrigéré et
+#    ventilé, IMPERMÉABLE, avec équipement individuel de protection)."
+#
+#   [In its present form, this evaluation method CANNOT be used where special protective
+#    clothing is worn (reflective, refrigerated-and-ventilated, IMPERMEABLE, or with personal
+#    protective equipment).]
+#
+# HeatSafe nevertheless offers a "Waterproof / impermeable shell" ensemble, and worker mode
+# runs the ISO PHS engine.  Selecting it therefore drives the model outside the validity
+# domain its own standard declares — and it does so in the direction that matters, because a
+# vapour barrier is precisely the case where evaporative cooling collapses and the PHS heat
+# balance stops describing the body.
+#
+# The option is NOT removed: people do work in waterproof shells and refusing to answer is
+# not a service.  But it must say what it is.  Read from the primary source (the French
+# edition, verified against the printed standard), not inferred.
+_ISO_EXCLUDED_CLOTHING = {"impermeable"}
+
+
+def _envelope_notes(
+    mode: str, m_wm2: float, duration_min: int, phs: PHSResult,
+    clothing_key: str = "standard",
+) -> list[str]:
     band = _VALID_BAND[mode]
     notes: list[str] = []
+    if mode in ("sedentary", "worker") and clothing_key in _ISO_EXCLUDED_CLOTHING:
+        notes.append(
+            "ISO 7933:2004 states that its method CANNOT be used with impermeable or other "
+            "special protective clothing (Introduction). A vapour barrier is exactly where "
+            "evaporative cooling collapses and the PHS heat balance stops describing the "
+            "body. This prediction is outside the standard's own declared scope — treat it "
+            "as indicative only, and measure rather than model."
+        )
     if m_wm2 > band["m_max"]:
         notes.append(
             f"Metabolic rate {m_wm2:.0f} W/m² exceeds the validated ceiling "
@@ -588,7 +623,7 @@ def assess(
     # Integrated headline verdict — worst of the three signals (after all layers).
     overall = _integrated_verdict(risk.risk_level.name, phs, total_duration, risk.basis)
 
-    env_notes = _envelope_notes(mode, m_wm2, total_duration, phs)
+    env_notes = _envelope_notes(mode, m_wm2, total_duration, phs, clothing_key=clothing_key)
 
     # --- Sustainable-effort ceiling (heat-balance) ---
     w_ext = eta * max(m_wm2 - 58.2, 0.0)

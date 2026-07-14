@@ -258,3 +258,47 @@ def test_to_dict_json_serialisable():
     import json
     a = _hard_sport(precipitation=3.0, cooling_power_w=100, precooling=True)
     json.dumps(a.to_dict())  # must not raise
+
+
+def test_impermeable_clothing_is_flagged_as_outside_iso_7933_scope():
+    """ISO 7933:2004 states its method CANNOT be used with impermeable clothing.
+
+    From the standard's own Introduction (ISO 7933:2004(F), read from the printed document):
+
+        "Dans sa forme actuelle, cette méthode d'évaluation ne peut pas être utilisée dans le
+         cas du port de vêtements spéciaux de protection (vêtement réfléchissant, réfrigéré et
+         ventilé, imperméable, avec équipement individuel de protection)."
+
+    HeatSafe offers a "Waterproof / impermeable shell" ensemble, and worker mode runs the ISO
+    PHS engine — so selecting it drives the model outside the validity domain its own standard
+    declares.  And it does so in the direction that matters: a vapour barrier is precisely the
+    case where evaporative cooling collapses and the PHS heat balance stops describing a body.
+
+    The option is deliberately NOT removed (people do work in waterproof shells, and refusing
+    to answer is not a service), but it must SAY what it is.  This test pins the disclosure so
+    it cannot be quietly dropped.
+    """
+    a = assess(
+        mode="worker", activity="Moderate manual", intensity="moderate",
+        ta=32.0, rh=60.0, va=0.5, duration_min=60,
+        clothing_key="impermeable", outdoor=False,
+    )
+    joined = " ".join(a.envelope_notes).lower()
+    assert "impermeable" in joined and "iso 7933" in joined, (
+        f"impermeable clothing must be flagged as outside ISO 7933's scope; "
+        f"envelope_notes = {a.envelope_notes}"
+    )
+
+
+def test_permeable_clothing_is_not_flagged():
+    """The ISO-scope warning must fire ONLY for the excluded ensembles.
+
+    A warning that fires on everything is a warning nobody reads.
+    """
+    a = assess(
+        mode="worker", activity="Moderate manual", intensity="moderate",
+        ta=32.0, rh=60.0, va=0.5, duration_min=60,
+        clothing_key="standard", outdoor=False,
+    )
+    joined = " ".join(a.envelope_notes).lower()
+    assert "impermeable" not in joined

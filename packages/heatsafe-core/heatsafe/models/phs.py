@@ -787,7 +787,16 @@ def compute_phs(
         # Required evaporation for thermal balance
         ereq_i = m_i - w_i - cres_i - eres_i - cr_i
 
-        # REQUIRED skin wettedness — ISO 7933:2004's wreq = Ereq / Emax.
+        # REQUIRED skin wettedness.
+        #
+        # ISO 7933:2004, §5.2, EQUATION (10) — verified against the printed standard:
+        #
+        #     wreq = Ereq / Emax
+        #
+        # A bare ratio.  The standard applies NO upper bound to it, and Table 1 lists wreq
+        # ("mouillure cutanée requise") and wmax ("mouillure cutanée maximale") as two
+        # SEPARATE symbols — the required wettedness and the maximum attainable wettedness are
+        # different quantities, and conflating them is what the old clamp did.
         #
         # This is deliberately NOT clamped to 1.0.  wreq is the wettedness the heat
         # balance DEMANDS, and it is unbounded: wreq > 1 is the definition of an

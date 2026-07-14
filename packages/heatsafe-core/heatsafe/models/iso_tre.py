@@ -52,13 +52,46 @@ departures — each marked at its site below:
   D_max95 = 5 % of body mass; the 38 °C Tre exposure-limit criterion) are not
   implemented here at all; this module returns temperature series only.
 
-A NOTE ON PROVENANCE, because it matters for anything citing this file.  ISO 7933:2004
-is paywalled and has NOT been read.  The equations here were cross-checked against two
-independent transcriptions of the standard's reference program (pythermalcomfort, and
-the R package ``comf``'s ``calcIso7933.R``), and the RESULT was checked against ISO's
-own published Annex F output table — which is the strongest available check, since
-Annex F is an output *of* the standard and therefore pins what the standard's own
-program computed.  It is not a substitute for reading the document.
+PROVENANCE — what has been read, and what has not.
+
+The PRINTED STANDARD (ISO 7933:2004(F), the French edition) has now been read for
+clauses 1–5.2, and the core heat-balance equations below are cited to it directly:
+
+    §5.1.1  eq (1)   M − W = Cres + Eres + K + C + R + E + S
+    §5.1.6           conduction K is not accounted for separately — the standard
+                     assimilates it to the convective and radiative losses that would
+                     occur at those surfaces.  HeatSafe's omission of K follows the
+                     standard, and is not a simplification of our own.
+    §5.1.9  eq (6)   Emax = (psk,s − pa) / Rtdyn
+    §5.1.9  eq (7)   E = w · Emax
+    §5.1.10          dSeq "does not participate in triggering sweating and must
+                     therefore be deducted from the heat balance equation"
+    §5.2    eq (9)   Ereq = M − W − Cres − Eres − C − R − dSeq
+    §5.2    eq (10)  wreq = Ereq / Emax        (no upper bound; Table 1 lists wreq and
+                     wmax as separate symbols)
+    Table 1          c_sp = "chaleur massique du corps", W/(m²·K) — a body material
+                     property, NOT the MET conversion constant
+
+Equations (9), (6) and (10) are the primary-source confirmation of three defects fixed
+in v1.2.0 (D-05, D-04, and the wreq clamp respectively).
+
+STILL NOT READ: Annexes A–F.  Annex A carries the detailed expressions (the tcl solve,
+the dynamic-insulation corrections, hcdyn, the tsk and tcr,eq regressions, SWmax), Annex E
+the reference program, and Annex F the reference test cases.  Those parts of this module
+therefore still rest on two independent transcriptions of the reference program
+(pythermalcomfort, and the R package ``comf``'s ``calcIso7933.R``), with the RESULT checked
+against ISO's own published Annex F output table — the strongest available check, since
+Annex F is an output *of* the standard and so pins what the standard's own program computed.
+
+SCOPE, from the standard's own Introduction and Clause 1 — both worth quoting before anyone
+cites this module:
+  * The method "CANNOT be used where special protective clothing is worn (reflective,
+    refrigerated-and-ventilated, IMPERMEABLE, or with personal protective equipment)".
+    HeatSafe offers an impermeable ensemble and flags it; see ``assess._ISO_EXCLUDED_CLOTHING``.
+  * PHS "does not aim to predict the physiological response of a GIVEN subject, but concerns
+    only a standard subject in good health and fit for their work" (§1).  It is a population
+    model.  Every individualisation HeatSafe layers on top of it (sex, age, sweat scaling) is
+    HeatSafe's own extension and is unvalidated.
 
 Validity domain (ISO 7933:2004, Annex A): ta 15–50 °C, tr − ta 0–60 °C,
 pa 0–4.5 kPa, va 0–3 m/s, M 100–450 W/m², Icl 0.1–1 clo.  This module does not
@@ -147,9 +180,20 @@ def _p_sat_tetens(t: float) -> float:
 def iso_evaporative_resistance(clo: float, va: float, met_wm2: float) -> tuple[float, float]:
     """ISO 7933:2004 dynamic total evaporative resistance R_t,dyn (m²·kPa/W), and fcl.
 
-    THE SINGLE SOURCE OF TRUTH for evaporative capacity in HeatSafe.  ``Emax`` is then
-    ``(Psk − Pa) / R_t,dyn`` — the form ISO 7933:2004 uses, and the form BOTH engines now
-    use.  Exported so ``phs.py`` cannot drift from it.
+    THE SINGLE SOURCE OF TRUTH for evaporative capacity in HeatSafe.
+
+    ISO 7933:2004, §5.1.9, EQUATION (6) — verified against the printed standard:
+
+        Emax = (psk,s − pa) / Rtdyn
+
+    where Rtdyn is defined in Table 1 as the "résistance évaporatoire dynamique totale du
+    vêtement et de la couche limite d'air" — the dynamic TOTAL evaporative resistance of the
+    clothing AND the air boundary layer, in m²·kPa/W.  It is a single lumped resistance.  The
+    standard does NOT isolate a clothing-only evaporative resistance, which is why the
+    inherited ``re_cl = 0.0168·Icl`` could never be traced to it: there is nothing in ISO 7933
+    for it to be.
+
+    Both engines now compute Emax from this one function, so they cannot disagree.  (D-04)
 
     ISO's chain, reproduced in order:
         Icl,st  = clo · 0.155                      static clothing insulation (m²·K/W)
@@ -341,16 +385,21 @@ def compute_iso_tre(
     # slightly slower core-temperature rise.  The value is left as-is per the
     # freeze on numeric changes.
     # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-    # Specific body heat, (W/m²)/K — ISO 7933:2004's reference program: 57.83 · weight / A_Du.
+    # Specific body heat, c_sp.  ISO 7933:2004 Table 1 defines it as "chaleur massique du
+    # corps", in watts per square metre per kelvin — a MATERIAL PROPERTY of the body, and a
+    # symbol of its own, distinct from everything else in the model.  The reference program
+    # forms it as  c_sp = 57.83 · Wb / A_Du.
     #
-    # Until v1.2.0 this used 58.15, the MET-to-W/m² constant, which had evidently been
-    # substituted for the (numerically similar, physically unrelated) specific-heat
-    # coefficient.  pythermalcomfort makes the same substitution, so the file was faithful to
-    # its immediate source and not to the standard.  It gave the body ~0.55 % too much thermal
-    # inertia, so the core warmed slightly too slowly and Dlim fired ~1 min late.
+    # Until v1.2.0 this used 58.15 — the MET-to-W/m² conversion constant.  That is not a
+    # slightly-wrong number, it is a CATEGORY ERROR: a unit-conversion factor substituted for
+    # a thermophysical property, evidently because the two are numerically close.  Table 1
+    # lists them as unrelated quantities.  (pythermalcomfort makes the same substitution, so
+    # the file was faithful to its immediate source and not to the standard — which is the
+    # recurring shape of every defect in this project.)
     #
-    # This was one half of a CANCELLING PAIR — see the note on the raw/rounded series at the
-    # bottom of the loop.  Fixed together with it.
+    # Effect: ~0.55 % too much thermal inertia, so the core warmed slightly too slowly and
+    # Dlim fired ~1 min late.  This was one half of a CANCELLING PAIR — see the note on the
+    # raw/rounded series at the bottom of the loop.  Fixed together with it.
     sp_heat = 57.83 * weight_kg / bsa
 
     # Clothing parameters (all ISO 7933:2004)
@@ -556,9 +605,26 @@ def compute_iso_tre(
         if e_max <= 0.0:
             e_max = 0.001
 
-        # Required evaporation for thermal balance — ISO 7933:2004:
+        # Required evaporation for thermal balance.
         #
-        #   Ereq = M − dStoreq − W − Cres − Eres − Conv − Rad
+        # ISO 7933:2004, §5.2, EQUATION (9) — verified against the printed standard:
+        #
+        #     Ereq = M − W − Cres − Eres − C − R − dSeq
+        #
+        # And §5.1.10 gives the reason the term is there, in the standard's own words:
+        #
+        #   "Le stockage de chaleur associé à cette élévation de température, dSeq, ne
+        #    participe pas au déclenchement de la sudation et doit par conséquent être déduit
+        #    de l'équation du bilan thermique."
+        #
+        #   [The heat storage associated with this temperature rise, dSeq, does NOT
+        #    participate in triggering sweating and must therefore be DEDUCTED from the heat
+        #    balance equation.]
+        #
+        # That is the whole of D-05: the core warms toward a metabolically-determined
+        # equilibrium (tcr,eq) even in a thermally neutral room, and that portion of the heat
+        # storage is not a sweating stimulus.  Counting it as one makes the model sweat — and
+        # store heat — too hard during the transient.
         #
         # The equilibrium-core heat-storage term ``d_stored_eq`` is SUBTRACTED.  Until
         # v1.2.0 this line omitted it, so e_req ran high by ~d_stored_eq throughout the
