@@ -29,9 +29,20 @@ export function exportCsv(a: Assessment) {
   lines.push(`# risk,${a.risk.name}`);
   lines.push(`# peak_core_c,${a.phs.tre_max}`);
   lines.push(`# final_core_c,${a.phs.tre_final}`);
-  lines.push(`# dehydration_risk,${a.phs.dehydration_risk}`);
-  lines.push(`# total_sweat_l,${a.phs.total_sw_vol_l}`);
-  lines.push(`# fluid_to_replace_l,${a.phs.fluid_intake_l}`);
+  lines.push(`# evaporative_coverage_pct,${a.phs.evap_coverage_pct}`);
+  // Hydration columns are emitted only where a validated sweat model backs them. Sport mode
+  // exports a stated reason instead of an empty cell, so a downstream analyst cannot mistake
+  // "not modelled" for "zero". See docs/SCIENCE_LOG.md.
+  if (a.phs.hydration_supported) {
+    lines.push(`# dehydration_risk,${a.phs.dehydration_risk}`);
+    lines.push(`# total_sweat_l,${a.phs.total_sw_vol_l}`);
+    lines.push(`# fluid_to_replace_l,${a.phs.fluid_intake_l}`);
+  } else {
+    lines.push('# dehydration_risk,NOT_MODELLED');
+    lines.push('# total_sweat_l,NOT_MODELLED');
+    lines.push('# fluid_to_replace_l,NOT_MODELLED');
+    lines.push('# hydration_note,No validated sweat model covers the sport envelope; measure sweat rate by pre/post weigh-in');
+  }
   lines.push(`# dlim_min,${a.timeline.dlim_min ?? ''}`);
   lines.push(`# dlim_limit,${a.timeline.dlim_limit ?? ''}`);
   lines.push(`# core_uncertainty_c,${a.tre_uncertainty}`);
@@ -40,10 +51,15 @@ export function exportCsv(a: Assessment) {
   if (iv.precooling) lines.push('# precooling,true');
   if (iv.precipitation_mm_h) lines.push(`# precipitation_mm_h,${iv.precipitation_mm_h}`);
   lines.push('');
-  lines.push('minute,core_temp_c,skin_temp_c,sweat_wm2,sweat_cumulative_l,is_rest');
+  lines.push('minute,core_temp_c,skin_temp_c,evap_coverage_pct,sweat_wm2,sweat_cumulative_l,is_rest');
   const s = a.series;
   for (let i = 0; i < s.minutes.length; i++) {
-    lines.push([s.minutes[i], s.tre[i], s.tsk[i], s.swp[i], s.sweat_cum?.[i] ?? '', s.is_rest?.[i] ? 1 : 0].join(','));
+    lines.push([
+      s.minutes[i], s.tre[i], s.tsk[i],
+      s.evap_coverage?.[i] ?? '',
+      s.swp?.[i] ?? '', s.sweat_cum?.[i] ?? '',
+      s.is_rest?.[i] ? 1 : 0,
+    ].join(','));
   }
   download(`heatsafe-${a.mode}-${stamp()}.csv`, new Blob([lines.join('\n')], { type: 'text/csv' }));
 }

@@ -2,8 +2,8 @@ cff-version: 1.2.0
 title: "HeatSafe"
 message: "If you use this software, please cite it as below."
 type: software
-version: 1.0.0
-date-released: "2026-07-06"
+version: 1.1.0
+date-released: "2026-07-14"
 # Two licences: the science engine (packages/heatsafe-core) is MIT so it can be
 # freely reused and cited; the application (apps/) is AGPL-3.0. See LICENSING.md.
 license:
@@ -13,23 +13,35 @@ repository-code: "https://github.com/Dizayer/heatsafe"
 abstract: >-
   HeatSafe is an open-source heat-strain assessment tool for sedentary
   individuals, occupational workers, and athletes. It couples ISO 7243 WBGT
-  screening with a population-appropriate thermoregulatory engine: the Gagge
-  2-node model (Ji 2022) for sedentary assessment, the ISO 7933:2009 Predicted
-  Heat Strain model for occupational work, and the JOS-3 17-segment model
-  (Takahashi 2021) for a beta sport-screening mode. Every coefficient and
-  validation limit traces to a primary source, and each mode states its
-  validated envelope.
+  screening with a population-appropriate thermoregulatory engine: a 2-node
+  model for sedentary assessment (the older-adult variant of Ji et al. 2022),
+  an ISO 7933:2004-style Predicted Heat Strain balance for occupational work,
+  and the JOS-3 17-segment model (Takahashi et al. 2021) for a beta
+  sport-screening mode.
+
+  SCOPE AND PROVENANCE. HeatSafe is NOT an ISO-conformant implementation: its
+  heat balance follows ISO 7933:2004 in shape but not in every coefficient, and
+  the departures are documented at each definition in the source. Many constants,
+  and all core-temperature threshold ladders, are HeatSafe's own choices with no
+  published source; they are labelled as such in the code and enumerated in
+  docs/REFERENCES.md. The sedentary engine is calibrated for older adults, so
+  predictions for young or athletic individuals are unvalidated extrapolations.
+  Sport mode reports no fluid-loss figure (docs/SCIENCE_LOG.md). HeatSafe
+  descends from a predecessor project (RegulHeat) built with LLM assistance; a
+  v1.1.0 audit of 281 scientific claims found 190 defects, including 34
+  fabricated citations, which have been corrected. Known open defects — including
+  a low bias in outdoor WBGT — are catalogued in docs/DECISIONS.md.
 keywords:
   - heat stress
   - thermoregulation
   - ISO 7933
   - ISO 7243
   - WBGT
-  - Gagge two-node model
+  - two-node model
   - JOS-3
   - occupational health
   - sport science
-  - population stratification
+  - scientific reproducibility
 authors:
   - family-names: Kaced
     given-names: Yazid

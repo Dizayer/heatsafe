@@ -21,7 +21,7 @@ a.to_dict()           # full JSON-serialisable result
 | `mode` | Engine | Module |
 |--------|--------|--------|
 | `sedentary` | Gagge 2-node (Ji 2022) | `models/gagge.py` → `models/phs.py` |
-| `worker` | ISO 7933:2009 PHS | `models/iso_tre.py` → `models/phs.py` |
+| `worker` | ISO 7933:2004 PHS | `models/iso_tre.py` → `models/phs.py` |
 | `sport` | JOS-3 17-segment (beta) | `models/exercise.py` |
 
 See the repository [Model Card](../../docs/MODEL_CARD.md) for each mode's validated envelope.

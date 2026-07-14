@@ -99,7 +99,7 @@ interface Form {
 // DuBois body surface area (m²) — mirrors heatsafe.models.met.compute_bsa.
 const bsaOf = (weight_kg: number, height_cm: number) =>
   0.007184 * weight_kg ** 0.425 * height_cm ** 0.725;
-const MET_W_M2 = 58.2;  // 1 MET (ISO 8996)
+const MET_W_M2 = 58.2;  // 1 MET. This is the ISO 7730:2005 / ASHRAE 55 convention — NOT ISO 8996, which publishes no MET values in any edition. See met.py.
 // Gross cycling efficiency — mirrors heatsafe WORK_EFFICIENCY['cycling'].
 const CYCLING_EFF = 0.23;
 

@@ -1,44 +1,119 @@
 """
-ISO 7933 Rectal Temperature Model
+ISO 7933 Predicted Heat Strain (PHS) — rectal / skin temperature model.
 
-Pure ISO 7933:2004 thermoregulatory model producing per-minute Tre (rectal)
-and Tsk (mean skin) time series.  Used for **worker mode** where the ISO model
-is validated against 672 field observations (Malchaire 2001, M=100–450 W/m²).
+Per-minute Tre (rectal) and Tsk (mean skin) time series from the ISO 7933:2004
+Predicted Heat Strain model.  Used for **worker mode**.  Output is shaped to
+match ``compute_gagge()`` so it can be swapped in as the Tre source without
+changing the downstream heat-balance loop.
 
-The implementation follows the equations in pythermalcomfort's
-``_phs_optimized_scalar`` (ISO 7933:2004 branch) and produces output
-compatible with ``compute_gagge()`` so it can be swapped in as the Tre
-source for worker mode without changing the downstream heat-balance loop.
+Provenance of this implementation
+---------------------------------
+The equation set is transcribed from the ISO 7933:2004 reference computation
+program, by way of **pythermalcomfort**'s PHS implementation
+(``pythermalcomfort/models/phs.py``, ``_phs_optimized`` in v2.x /
+``_phs_optimized_scalar`` on current master, ISO 7933:2004 branch).  Every
+coefficient below was cross-checked line-by-line against that source and
+against the independent transcription in the R package ``comf``
+(``calcIso7933.R``), which agree with each other.
+
+It is NOT a pure or complete ISO 7933:2004 implementation.  Known, deliberate
+departures — each marked at its site below:
+
+* ``sp_heat`` uses 58.15 (not the reference program's 57.83) — NUMERIC DEFECT.
+* ``e_req`` omits the ``- d_stored_eq`` term present in both the ISO reference
+  program and pythermalcomfort — NUMERIC DEFECT.
+* ``hc_dyn`` is hoisted out of the per-minute loop and evaluated at the initial
+  Tsk.  This copies pythermalcomfort's optimisation; the ISO reference program
+  re-evaluates it every minute from the current Tsk — NUMERIC DEFECT.
+* ``sw_max_factor`` (sex/age scaling of the sweat-rate ceiling) is a HeatSafe
+  extension with no counterpart in ISO 7933.
+* ``_TRE_CEILING`` (42 °C clamp) is a HeatSafe guard with no counterpart in
+  ISO 7933.
+* The water-loss / exposure-time limits of ISO 7933 (D_max50 = 7.5 % and
+  D_max95 = 5 % of body mass; the 38 °C Tre exposure-limit criterion) are not
+  implemented here at all; this module returns temperature series only.
+
+Validity domain (ISO 7933:2004, Annex A): ta 15–50 °C, tr − ta 0–60 °C,
+pa 0–4.5 kPa, va 0–3 m/s, M 100–450 W/m², Icl 0.1–1 clo.  This module does not
+enforce these bounds; callers are responsible for staying inside them.
 
 Key equations
 -------------
-* Tsk equilibrium: Malchaire regression (clothed/nude, interpolated by Icl)
-* Tsk dynamics: exponential approach, τ = 3 min
-* Core equilibrium temp: exponential approach, τ = 10 min
+* Tsk equilibrium: clothed/nude regressions on Tre, interpolated over
+  0.2 < Icl < 0.6 clo (ISO 7933:2004; developed in Malchaire et al. 2001)
+* Tsk dynamics: exponential approach, τ = 3 min (ISO 7933:2004)
+* Core equilibrium temp: exponential approach, τ = 10 min (ISO 7933:2004)
 * Convective / radiative heat exchange via iterative clothing surface solve
-* Saturated vapour pressure: Tetens formula (ISO convention)
-* Sweat prediction: ISO 7933 exponential model
-* Core temp: implicit heat storage equation with variable skin/core weighting
+  (ISO 7933:2004)
+* Saturated vapour pressure: Magnus–Tetens form, the expression the ISO 7933
+  reference program uses for skin saturation pressure (see ``_p_sat_tetens``)
+* Sweat prediction: ISO 7933:2004 exponential model
+* Core temp: implicit heat-storage equation with variable skin/core weighting
+  (ISO 7933:2004)
 * Rectal temp: ``Tre = Tre_prev + (2·Tcr - 1.962·Tre_prev - 1.31) / 9``
+  (ISO 7933:2004 reference program; identical in pythermalcomfort and in the R
+  ``comf`` transcription)
 
 References
 ----------
 ISO 7933:2004 — Ergonomics of the thermal environment — Analytical
-    determination and interpretation of heat stress using calculation of
-    the predicted heat strain.
-Malchaire J et al. (2001). Development and validation of the predicted
-    heat strain model. Ann Occup Hyg, 45(2), 123–135.
-Ioannou LG et al. (2019). Indicators to assess physiological heat strain —
-    Part 3. J Therm Biol, 82, 220–229.
+    determination and interpretation of heat stress using calculation of the
+    predicted heat strain.  (There is no ISO 7933:2009.  Editions are 1989,
+    2004 and 2023; this module follows the 2004 model.)
+Malchaire J, Piette A, Kampmann B, Mehnert P, Gebhardt H, Havenith G,
+    Den Hartog E, Holmér I, Parsons K, Alfano G, Griefahn B (2001).
+    "Development and validation of the predicted heat strain model."
+    Ann Occup Hyg 45(2):123–135.  DOI: 10.1016/S0003-4878(00)00030-2
+    (Verified via CrossRef.)  NB: the PHS model was evaluated against **909**
+    laboratory and field experiments, with observed-vs-predicted Pearson r of
+    0.66 (lab) and 0.59 (field) for rectal temperature and 0.76 / 0.74 for
+    sweat rate.  An earlier version of this docstring claimed "672 field
+    observations"; that figure appears in no source and has been removed.
+pythermalcomfort — Tartarini F, Schiavon S (2020). "pythermalcomfort: A Python
+    package for thermal comfort research."  SoftwareX 12:100578.
+    DOI: 10.1016/j.softx.2020.100578  (Verified via CrossRef.)
+
+Removed citation
+----------------
+An "Ioannou LG et al. (2019), J Therm Biol 82:220–229" reference was inherited
+from the RegulHeat predecessor.  That citation is fabricated; the real paper is
+Ioannou LG, Tsoutsoubi L, Mantzios K, et al. (2022), "Indicators to assess
+physiological heat strain — Part 3", Temperature 9(3):274–291,
+DOI 10.1080/23328940.2022.2044739.  Nothing in this module derives from it, so
+it has been deleted rather than corrected: an unused citation is still a false
+claim of provenance.
 """
 
 import math
 
+# HeatSafe's own numerical clamp on reported Tre.  NOT from ISO 7933:2004,
+# which has no 42 °C ceiling of any kind: its rectal-temperature criterion is a
+# 38.0 °C *exposure limit* (the standard reports the time at which Tre reaches
+# 38 °C, and stops there).  42 °C was chosen simply as a value above any
+# survivable core temperature, to stop the integrator reporting absurd numbers
+# if it is driven far outside the model's validity domain.  Unvalidated, and it
+# silently truncates — a run that hits the clamp is under-reporting strain, not
+# reporting 42 °C.  NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 _TRE_CEILING = 42.0  # Hard physiological limit (°C)
 
 
 def _p_sat_tetens(t: float) -> float:
-    """Saturated vapour pressure (kPa) — Tetens formula (ISO 7933 convention)."""
+    """Saturated vapour pressure (kPa) — Magnus–Tetens form.
+
+    ``0.6105 · exp(17.27·t / (t + 237.3))``, kPa.  This is the expression the
+    ISO 7933:2004 reference computation program uses for the saturated vapour
+    pressure at the skin surface (``Psk``); it is reproduced identically in
+    pythermalcomfort (``p_sk = 0.6105 * exp(17.27 * t_sk / (t_sk + 237.3))``)
+    and in the R ``comf`` package's ``calcIso7933``.  It is a Magnus–Tetens
+    approximation, not an ISO-original formula — the "(ISO convention)" label
+    this docstring used to carry overstated its provenance.
+
+    HeatSafe additionally uses it for the *ambient* vapour pressure ``p_a``.
+    ISO 7933:2004 takes ``pa`` as a user input and does not prescribe a
+    formula for it; pythermalcomfort's 2004 branch derives it from the ASHRAE
+    saturation-pressure formulation instead.  The two differ by < 0.2 % over
+    20–45 °C, so this is a divergence, not an error.
+    """
     return 0.6105 * math.exp(17.27 * t / (t + 237.3))
 
 
@@ -65,7 +140,10 @@ def compute_iso_tre(
     Parameters
     ----------
     met : float
-        Metabolic rate in MET units (1 MET = 58.2 W/m²).
+        Metabolic rate in MET units.  Converted internally with
+        1 MET = 58.15 W/m², matching pythermalcomfort's ``met_to_w_m2``
+        constant.  (ISO 8996 rounds the same quantity to 58.2 W/m²; a previous
+        version of this docstring quoted 58.2 while the code used 58.15.)
     ta, tr, rh, va, clo : float
         Environmental and clothing parameters (same as Gagge wrapper).
     weight_kg, bsa : float
@@ -75,48 +153,79 @@ def compute_iso_tre(
     wme : float
         External work in MET units.
     acclimatized : bool
-        Heat-acclimatized individual.
+        Heat-acclimatized individual.  Maps onto ISO 7933:2004's
+        ``accl >= 50`` branch (sweat ceiling ×1.25, w_max 0.85 → 1.0).
     initial_core_temp : float
-        Starting core/rectal temperature (°C).
+        Starting core/rectal temperature (°C).  The 37.0 °C default is
+        HeatSafe's own; the ISO 7933:2004 reference program initialises
+        Tcr = Tre = 36.8 °C.  In practice phs.py always overrides this with
+        ``population.get_initial_tre()``, so the default is rarely exercised.
+        NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     initial_skin_temp : float
-        Starting skin temperature (°C).
+        Starting skin temperature (°C).  34.1 °C is the ISO 7933:2004
+        reference program's initial Tsk.
     sw_max_factor : float
         Multiplicative correction for maximum sweat rate (sex × age).
-        Default 1.0 (male, ≤50 y). Pass ``get_swmax_adjusted(1.0, ...)``
-        from population.py to apply population corrections.  The factor is
-        applied after the ISO 7933:2004 dynamic formula so the dynamic
-        M-dependent scaling is preserved while the ceiling is lowered for
-        females or older individuals.
+        **HeatSafe's own extension — NOT part of ISO 7933:2004**, whose sweat
+        ceiling depends only on metabolic rate, body surface area and
+        acclimatisation state and carries no sex or age term.  Default 1.0
+        leaves the ISO behaviour untouched.  Pass ``get_swmax_adjusted(1.0,
+        ...)`` from population.py to apply the population corrections defined
+        there (see that module for their own provenance).  The factor is
+        applied after the ISO 7933:2004 formula so the M-dependent scaling is
+        preserved while the ceiling is lowered for females or older
+        individuals.  Rationale: the ISO ceiling was derived from young male
+        industrial workers and is known to overstate the sweating capacity of
+        women and of older adults.  Unvalidated in HeatSafe.
 
     Returns
     -------
     tuple[list[float], list[float]]
         (tre_series, tsk_series) — per-minute temperatures (°C), rounded to 2 dp.
-        Tre values clamped to 42.0 °C.
+        Tre values clamped to ``_TRE_CEILING`` (42.0 °C — a HeatSafe guard, not
+        an ISO limit; see the constant's definition).
     """
-    # Convert MET → W/m²
+    # Convert MET → W/m².  58.15 W/m² per MET is pythermalcomfort's
+    # ``met_to_w_m2``; ISO 8996 quotes 58.2 for the same quantity.
     met_wm2 = met * 58.15
     wme_wm2 = wme * 58.15
 
-    # Ambient vapour pressure (kPa) — Tetens
+    # Ambient vapour pressure (kPa).  ISO 7933:2004 takes pa as an input;
+    # deriving it from RH with the Magnus–Tetens form is HeatSafe's choice
+    # (pythermalcomfort's 2004 branch uses the ASHRAE p_sat here instead —
+    # < 0.2 % difference).  See _p_sat_tetens.
     p_a = _p_sat_tetens(ta) * rh / 100.0
 
-    # Specific heat capacity per unit area: c_sp·weight/BSA  (W·min/(°C·m²))
-    # c_sp of body ≈ 58.15 W·min/(kg·°C) [= 3.49 kJ/(kg·°C) / 60]
+    # Body specific heat per unit area (W·min/(°C·m²)).
+    # The ISO 7933:2004 reference program uses c_sp = 57.83·weight/A_Du, and so
+    # does pythermalcomfort v2.x (`sp_heat = 57.83 * weight / a_dubois`).  The
+    # 58.15 here is NOT that value: it is the MET→W/m² constant reused as a
+    # specific heat (current pythermalcomfort master does the same, apparently
+    # inadvertently, via `sp_heat = met_to_w_m2 * weight / a_dubois`).  It runs
+    # ~0.55 % high, giving the body slightly too much thermal inertia and so a
+    # slightly slower core-temperature rise.  The value is left as-is per the
+    # freeze on numeric changes.
+    # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     sp_heat = 58.15 * weight_kg / bsa
 
-    # Clothing parameters
+    # Clothing parameters (all ISO 7933:2004)
     i_cl_st = clo * 0.155           # Static clothing insulation (m²·K/W)
-    fcl = 1.0 + 0.3 * clo          # Clothing area factor (ISO 7933:2004)
+    fcl = 1.0 + 0.3 * clo          # Clothing area factor (ISO 7933:2004; the
+                                   # 2023 edition changed this to 1 + 0.28·Icl)
     i_a_st = 0.111                  # Static boundary layer insulation
     i_tot_st = i_cl_st + i_a_st / fcl
 
-    # Estimated walking speed from metabolic rate (ISO 7933:2004)
+    # Estimated walking speed from metabolic rate (ISO 7933:2004, the
+    # "stationary or undefined speed" branch: Walksp = 0.0052·(M − 58),
+    # capped at 0.7 m/s; the 1.5 m/s cap is the standard's Waux limit).
     walk_sp = 0.0052 * (met_wm2 - 58.0)
     walk_sp = min(max(walk_sp, 0.0), 0.7)
     w_a_ux = min(walk_sp, 1.5)
 
-    # Wind correction for dynamic insulation (ISO 7933:2004)
+    # Wind/walking correction of the dynamic insulation (ISO 7933:2004).
+    # The 3.0 m/s cap is the standard's Vaux limit.  The 0.01 m/s floor is a
+    # HeatSafe guard (no counterpart in ISO 7933 or pythermalcomfort) to keep
+    # still-air cases numerically well-behaved.
     va_eff = min(max(va, 0.01), 3.0)
     corr_cl = 1.044 * math.exp(
         (0.066 * va_eff - 0.398) * va_eff + (0.094 * w_a_ux - 0.378) * w_a_ux
@@ -135,7 +244,8 @@ def compute_iso_tre(
     i_a_dyn = corr_ia * i_a_st
     i_cl_dyn = i_tot_dyn - i_a_dyn / fcl
 
-    # Dynamic permeability
+    # Dynamic permeability (ISO 7933:2004).  i_mst = 0.38 is the standard's
+    # default static moisture-permeability index.
     i_mst = 0.38
     corr_e = (2.6 * corr_tot - 6.5) * corr_tot + 4.9
     im_dyn = min(i_mst * corr_e, 0.9)
@@ -146,45 +256,68 @@ def compute_iso_tre(
     c_res = 0.001516 * met_wm2 * (t_exp - ta)   # convective respiratory
     e_res = 0.00127 * met_wm2 * (59.34 + 0.53 * ta - 11.63 * p_a)  # evaporative
 
-    # Dynamic convective coefficient
+    # Dynamic convective coefficient (ISO 7933:2004).
+    # DIVERGENCE: hc_dyn is computed ONCE here, from ``initial_skin_temp``.
+    # The ISO 7933:2004 reference program re-evaluates Hcdyn every minute from
+    # the *current* Tsk.  Hoisting it out of the loop copies pythermalcomfort,
+    # which does exactly the same in `_phs_optimized*` — so this file is
+    # faithful to its immediate source but not to the standard.  The error is
+    # nil whenever forced convection (z) dominates, and grows in still air.
+    # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     z = 3.5 + 5.2 * va_eff
     if va_eff > 1.0:
         z = 8.7 * va_eff ** 0.6
     hc_nat = 2.38 * abs(initial_skin_temp - ta) ** 0.25
     hc_dyn = max(hc_nat, z)
 
-    # Radiative parameters (standing posture, a_r_du=0.77)
+    # Radiative parameters (ISO 7933:2004).  a_r_du = 0.77 is the standard's
+    # effective-radiating-area fraction for a STANDING subject (0.70 sitting,
+    # 0.67 crouching); posture is hard-wired to standing here.
     a_r_du = 0.77
     aux_r = 5.67e-08 * a_r_du
+    # Clothing emissivity factor.  ISO 7933:2004 defines
+    # FclR = (1 − Ap)·0.97 + Ap·Fr, with Ap the fraction of body surface
+    # covered by reflective clothing.  Ap = 0 (non-reflective clothing) reduces
+    # this to 0.97, which is also what pythermalcomfort's defaults evaluate to.
     f_cl_r = 0.97  # non-reflective clothing (a_p=0, f_r=0.97 for 2004)
 
-    # Maximum sweat rate (ISO 7933:2004), scaled by sex/age population factor
+    # Maximum sweat rate.  The formula, the 250–400 W/m² bracket and the ×1.25
+    # acclimatisation bonus are ISO 7933:2004 verbatim.  ``sw_max_factor`` is
+    # HeatSafe's own sex/age scaling and has NO counterpart in ISO 7933 (see
+    # the parameter docs above); it is 1.0 by default, i.e. ISO behaviour.
     sw_max = (met_wm2 - 32.0) * bsa
     sw_max = max(250.0, min(sw_max, 400.0))
     if acclimatized:
         sw_max *= 1.25
     sw_max *= sw_max_factor
 
-    # Maximum skin wettedness
+    # Maximum skin wettedness (ISO 7933:2004: 0.85 unacclimatised, 1.0 acclimatised)
     w_max = 1.0 if acclimatized else 0.85
 
-    # Pre-computed equilibrium targets
+    # Pre-computed equilibrium targets (ISO 7933:2004).
+    # Tcr_eq(M) = 0.0036·M + 36.6.  The clothed/nude skin-temperature
+    # regressions are the standard's, developed in Malchaire et al. 2001; the
+    # Tre-dependent terms (+0.51274·Tre clothed, +0.616·Tre nude) are added
+    # inside the loop.  Note these regressions take the raw air velocity ``va``,
+    # not the capped ``va_eff`` — as in ISO and pythermalcomfort.
     t_cr_eq_target = 0.0036 * met_wm2 + 36.6
     t_sk_eq_cl_base = (12.165 + 0.02017 * ta + 0.04361 * tr
                        + 0.19354 * p_a - 0.25315 * va + 0.005346 * met_wm2)
     t_sk_eq_nu_base = 7.191 + 0.064 * ta + 0.061 * tr + 0.198 * p_a - 0.348 * va
 
-    # Time constants (exponential approach per minute)
+    # Time constants (exponential approach per minute) — ISO 7933:2004
     const_t_sk = math.exp(-1.0 / 3.0)    # τ_sk = 3 min
     const_t_eq = math.exp(-1.0 / 10.0)   # τ_cr_eq = 10 min
     const_sw = math.exp(-1.0 / 10.0)     # τ_sw = 10 min
 
-    # State variables
+    # State variables.  ISO 7933:2004 initialises Tcr = Tre = 36.8 °C and
+    # Tsk = 34.1 °C; the skin/core weighting starts at 0.3 (ISO).  See the
+    # ``initial_core_temp`` note above for the 37.0 °C default deviation.
     t_re = initial_core_temp
     t_cr = initial_core_temp
     t_sk = initial_skin_temp
     t_cr_eq = initial_core_temp
-    t_sk_t_cr_wg = 0.3  # skin/core weighting fraction
+    t_sk_t_cr_wg = 0.3  # skin/core weighting fraction (ISO 7933:2004 initial value)
     sweat_rate = 0.0     # regulatory sweat rate (W/m²)
 
     tre_series: list[float] = []
@@ -197,11 +330,13 @@ def compute_iso_tre(
         t_cr_eq0 = t_cr_eq
         wg0 = t_sk_t_cr_wg
 
-        # 1. Core equilibrium temperature (exponential approach)
+        # 1. Core equilibrium temperature (exponential approach) — ISO 7933:2004
         t_cr_eq = t_cr_eq0 * const_t_eq + t_cr_eq_target * (1.0 - const_t_eq)
         d_stored_eq = sp_heat * (t_cr_eq - t_cr_eq0) * (1.0 - wg0)
 
-        # 2. Skin temperature equilibrium (Malchaire regression)
+        # 2. Skin temperature equilibrium — ISO 7933:2004 clothed/nude
+        #    regressions (Malchaire et al. 2001), linearly interpolated for
+        #    0.2 < Icl < 0.6 clo.
         t_sk_eq_cl = t_sk_eq_cl_base + 0.51274 * t_re
         t_sk_eq_nu = t_sk_eq_nu_base + 0.616 * t_re
         if clo >= 0.6:
@@ -213,10 +348,15 @@ def compute_iso_tre(
 
         t_sk = t_sk0 * const_t_sk + t_sk_eq * (1.0 - const_t_sk)
 
-        # 3. Saturated vapour pressure at skin (Tetens)
+        # 3. Saturated vapour pressure at skin — the ISO 7933:2004 reference
+        #    program's Psk expression (Magnus–Tetens form; see _p_sat_tetens).
         p_sk = _p_sat_tetens(t_sk)
 
-        # 4. Clothing surface temperature (iterative solve)
+        # 4. Clothing surface temperature — ISO 7933:2004 iterative solve.
+        #    ISO's loop is unbounded (repeat-until |Tcl − Tcl1| ≤ 0.001); the
+        #    50-iteration cap is a HeatSafe guard against non-convergence. It
+        #    converges in a handful of iterations in the model's validity
+        #    domain, so it does not bind in practice.
         t_cl = tr + 0.1
         for _ in range(50):  # convergence loop
             h_r = f_cl_r * aux_r * ((t_cl + 273.0) ** 4 - (tr + 273.0) ** 4)
@@ -231,20 +371,40 @@ def compute_iso_tre(
                 break
             t_cl = (t_cl + t_cl_new) / 2.0
 
-        # 5. Heat exchange
+        # 5. Heat exchange (ISO 7933:2004).  h_r above is the standard's
+        #    linearised radiation coefficient; the |Tcl − Tr| < 0.001 branch is
+        #    a HeatSafe guard that substitutes the analytic limit
+        #    4·σ·ε·(Tr+273)³ where ISO would divide by zero.  Exact, not a
+        #    physics change.
         convection = fcl * hc_dyn * (t_cl - ta)
         radiation = fcl * h_r * (t_cl - tr)
 
-        # Maximum evaporative heat flow (W/m²)
+        # Maximum evaporative heat flow (W/m²).  ISO 7933:2004 handles
+        # Emax ≤ 0 by setting Emax = 0 and SWreq = SWmax; pythermalcomfort
+        # instead floors it (`if e_max == 0: e_max = 0.001`).  HeatSafe floors
+        # on `<= 0`, which makes the `elif e_max <= 0` branch below dead code
+        # and routes the saturated-air case through w_req instead.
         e_max = (p_sk - p_a) / r_t_dyn
         if e_max <= 0.0:
             e_max = 0.001
 
-        # Required evaporation for thermal balance
+        # Required evaporation for thermal balance.
+        # DIVERGENCE: ISO 7933:2004 and pythermalcomfort both compute
+        #   Ereq = M − dStoreq − W − Cres − Eres − Conv − Rad
+        # i.e. the equilibrium-core heat-storage term ``d_stored_eq`` is
+        # SUBTRACTED here.  This line omits it, so e_req (and hence the heat
+        # actually stored, since d_storage adds d_stored_eq back in below) runs
+        # high by ~d_stored_eq during the transient — the model warms the core
+        # faster than ISO does over the first ~30 min, and therefore reports
+        # MORE strain.  d_stored_eq → 0 at steady state, so long exposures are
+        # largely unaffected.  Left as-is per the freeze on numeric changes.
+        # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
         e_req = met_wm2 - wme_wm2 - c_res - e_res - convection - radiation
         w_req = e_req / e_max if e_max > 0.001 else 1.0
 
-        # 6. Required sweat rate (ISO 7933 model)
+        # 6. Required sweat rate — ISO 7933:2004 (wreq ≥ 1.7 ⇒ SWreq = SWmax;
+        #    evaporative efficiency Eveff = 1 − wreq²/2, or (2 − wreq)²/2 when
+        #    wreq > 1).
         if e_req <= 0.0:
             sw_req = 0.0
             e_req = 0.0
@@ -257,14 +417,19 @@ def compute_iso_tre(
                 e_v_eff = (2.0 - w_req) ** 2 / 2.0
             else:
                 e_v_eff = 1.0 - w_req ** 2 / 2.0
+            # 0.05 floor on the evaporative efficiency: a pythermalcomfort
+            # guard (present on current master, absent from ISO 7933:2004 and
+            # from pythermalcomfort v2.x).  It can only bind for
+            # 1.68 < wreq < 1.7, where sw_req is capped at sw_max anyway.
             e_v_eff = max(0.05, e_v_eff)
             sw_req = e_req / e_v_eff
             sw_req = min(sw_req, sw_max)
 
-        # Sweat rate dynamics (exponential approach)
+        # Sweat rate dynamics (exponential approach, τ = 10 min) — ISO 7933:2004
         sweat_rate = sweat_rate * const_sw + sw_req * (1.0 - const_sw)
 
-        # Predicted evaporative heat flow
+        # Predicted evaporative heat flow — ISO 7933:2004
+        # (k = Emax/SWp; wp = −k + √(k² + 2) for k ≥ 0.5, else 1; Ep = wp·Emax)
         if sweat_rate <= 0.0:
             e_p = 0.0
             sweat_rate = 0.0
@@ -276,10 +441,16 @@ def compute_iso_tre(
             wp = min(wp, w_max)
             e_p = wp * e_max
 
-        # 7. Body heat storage and core temperature
+        # 7. Body heat storage and core temperature — ISO 7933:2004
+        #    (dStorage = Ereq − Ep + dStoreq).  See the e_req note above: the
+        #    d_stored_eq term is added back here but was never subtracted out
+        #    of e_req, so it is double-counted relative to ISO.
         d_storage = e_req - e_p + d_stored_eq
 
-        # Iterative solver for core temp with variable skin/core weighting
+        # Iterative solver for core temp with variable skin/core weighting —
+        # ISO 7933:2004 (TskTcrwg = 0.3 − 0.09·(Tcr − 36.8), clipped to
+        # [0.1, 0.3]).  As above, the 50-iteration cap is a HeatSafe guard on
+        # ISO's unbounded repeat-until loop.
         t_cr_new = t_cr0
         for _ in range(50):
             t_sk_t_cr_wg = 0.3 - 0.09 * (t_cr_new - 36.8)
@@ -294,10 +465,12 @@ def compute_iso_tre(
                 break
             t_cr_new = (t_cr_new + t_cr) / 2.0
 
-        # 8. Rectal temperature (ISO 7933 equation)
+        # 8. Rectal temperature — ISO 7933:2004 reference program, verbatim:
+        #    Tre = Tre0 + (2·Tcr − 1.962·Tre0 − 1.31) / 9
         t_re = t_re0 + (2.0 * t_cr - 1.962 * t_re0 - 1.31) / 9.0
 
-        # Clamp to physiological ceiling
+        # Clamp to HeatSafe's own 42 °C ceiling — not an ISO 7933 limit.
+        # See _TRE_CEILING.  NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
         t_re = min(t_re, _TRE_CEILING)
 
         tre_series.append(round(t_re, 2))

@@ -69,8 +69,15 @@ export interface Assessment {
   };
   phs: {
     tre_final: number; tre_max: number; tsk_final: number;
-    total_sw_vol_l: number; fluid_intake_l: number; sw_vol_lh: number;
-    dehydration_risk: string; wreq_final: number;
+    // Hydration block — null in sport mode, where no validated sweat model applies.
+    // Always branch on `hydration_supported`, never on truthiness (0 is a valid volume).
+    hydration_supported: boolean;
+    total_sw_vol_l: number | null; fluid_intake_l: number | null; sw_vol_lh: number | null;
+    dehydration_risk: string | null;
+    wreq_final: number;
+    // Evaporative coverage: % of the heat you must shed that the air can actually absorb.
+    // Defined in every mode; monotone in heat stress. The primary heat-shedding signal.
+    evap_coverage_pct: number;
     tre_caution: boolean; tre_warning: boolean; tre_danger: boolean;
     tre_ceiling_reached: boolean; tre_ceiling_min: number | null;
     threshold_caution: number; threshold_warning: number; threshold_danger: number;
@@ -78,7 +85,7 @@ export interface Assessment {
   };
   recommendations: {
     pace_reduction_pct: number; pace_message: string;
-    fluid_per_15min_ml: number; hydration_message: string;
+    fluid_per_15min_ml: number | null; hydration_message: string;
     rest_message: string; core_temp_message: string | null;
     cancel_activity: boolean; safety_message: string;
   };
@@ -88,7 +95,13 @@ export interface Assessment {
     components: {
       environment: { severity: number; level: string; label: string };
       core_temp: { severity: number; label: string; peak_c: number };
-      dehydration: { severity: number; level: string };
+      // Absent (not zero) where no validated sweat model backs it.
+      dehydration?: { severity: number; level: string };
+    };
+    evaporative_coverage: {
+      coverage_pct: number;
+      band: 'compensable' | 'uncompensable' | 'no_evaporative_cooling';
+      headline: string; detail: string;
     };
   };
   thermal_strain_index: number | null;
@@ -97,7 +110,11 @@ export interface Assessment {
   interventions: Interventions;
   envelope_exceeded: boolean;
   envelope_notes: string[];
-  series: { minutes: number[]; tre: number[]; tsk: number[]; swp: number[]; sweat_cum: number[]; is_rest: boolean[] };
+  // swp / sweat_cum are empty arrays in sport mode (no defensible sweat series).
+  series: {
+    minutes: number[]; tre: number[]; tsk: number[];
+    swp: number[]; sweat_cum: number[]; evap_coverage: number[]; is_rest: boolean[];
+  };
 }
 
 export interface GeoResult { name: string; country: string; lat: number; lon: number; display_name: string; }

@@ -2,16 +2,56 @@
 Sustainable-effort ceiling — a heat-balance replacement for the empirical
 pace-reduction heuristic.
 
+PROVENANCE — READ FIRST
+-----------------------
+The sustainable-effort ceiling is **HeatSafe's own model**. It is NOT from ISO 7933,
+which is what an earlier version of this docstring implied by describing it as
+"inverting the ISO 7933 heat balance".
+
+What IS standard, and correctly cited below:
+  * the partitional-calorimetry heat-balance framework (Cramer & Jay 2019);
+  * the compensable/uncompensable criterion Ereq > w_max · Emax, which is the same
+    criterion ISO 7933:2004 (PHS) uses to derive wreq and SWreq;
+  * the skin-wettedness ceiling w_max = 0.85 (unacclimatised) / 1.0 (acclimatised),
+    which is a genuine ISO 7933:2004 value.
+
+What is HeatSafe's own, and unvalidated:
+  * inverting that balance into a single scalar "maximum metabolic rate this
+    environment can dissipate" (M_sustainable);
+  * the STOP rule (uncompensable even at rest, see ``_RESTING_M``);
+  * the "ease off ~X %" advice text and the percentage it quotes.
+  ISO 7933:2004 outputs a maximum allowable exposure time (Dlim) and a required
+  sweat rate; it never outputs a sustainable metabolic rate and contains no such
+  formula. None of the three items above has been validated against measured data.
+  Unvalidated.
+
+(There is no ISO 7933:2009 — the editions are 1989, 2004 and 2023. HeatSafe follows
+the 2004 PHS model. Every ":2009" reference formerly in this file was fictitious.)
+
+WHAT IT COMPUTES
+----------------
 Instead of an intensity-keyed WBGT coefficient (which perversely cut hard effort
-LESS than light effort), this derives the **maximum metabolic rate the environment
-can dissipate at steady state** by inverting the ISO 7933 heat balance the tool
-already computes. The compensable/uncompensable boundary is where required
-evaporation equals the environmentally-allowed evaporation at the skin-wettedness
-ceiling w_max:
+LESS than light effort), this derives the maximum metabolic rate the environment
+can dissipate at steady state. The compensable/uncompensable boundary is where
+required evaporation equals the environmentally-allowed evaporation at w_max:
 
     Ereq = M − W_ext − Cres − Eres − (C+R)          (signed dry exchange)
     boundary:  Ereq = w_max · Emax
     ⇒  M_sustainable = M − Ereq + w_max · Emax
+
+That last step is a FIRST-ORDER APPROXIMATION, not an exact fixed point, and the
+file has never said so. It freezes Cres, Eres, (C+R) and Emax at the values computed
+for the *current* M and the caller's converged Tsk. At M_sustainable the respiratory
+terms would differ (both scale linearly with M) and Tsk would differ too. Re-solving
+the balance exactly gives
+
+    M* = (w_max·Emax + W_ext + (C+R)) / (1 − k),
+    k = 0.0014·(34 − ta) + 0.0173·(5.867 − pa)
+
+which is LOWER than the value returned here whenever M > M_sustainable — i.e. the
+returned ceiling is optimistic by roughly k·(M − M_sustainable). No number is being
+changed here; the formula is left exactly as it is.
+  NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 
 Because Ereq carries external work and the *signed* dry term natively, this handles
 cycling external work and the hot-dry heat-gain quadrant by construction (a review
@@ -21,28 +61,76 @@ HONESTY (surfaced in the UI):
   - This is a **steady-state compensability ceiling, not a duration-safety
     guarantee**: below it core temperature can still climb over a bounded exposure;
     the per-minute Tre trajectory is the separate time-to-limit signal.
-  - It is an **optimistic upper bound** — measured critical limits sit materially
-    below steady-state theory (Vecellio et al. 2021). It is not a setpoint to aim at.
-  - w_max is the ISO 7933 skin-wettedness ceiling (0.85 unacclimatised, 1.0
+  - It is an **optimistic upper bound** — measured critical environmental limits sit
+    materially below steady-state theory. The PSU HEAT trials (Wolf et al. 2022;
+    Vecellio et al. 2022) found young, healthy adults reached uncompensable heat
+    strain at environments well short of the classical 35 °C wet-bulb / steady-state
+    prediction. This ceiling is not a setpoint to aim at.
+  - w_max is the ISO 7933:2004 skin-wettedness ceiling (0.85 unacclimatised, 1.0
     acclimatised), reused from the PHS engine (iso_tre.py) for internal consistency.
+  - SCOPE LIMIT INHERITED FROM THE Tsk SOURCE: ``tsk`` is passed in by the caller
+    (assess.py) from the converged thermoregulation engine. In sedentary and sport
+    modes that engine is the Ji et al. (2022) 2-node variant, which is CALIBRATED FOR
+    OLDER ADULTS (see gagge.py / _gagge_ji.py). For those modes the ceiling computed
+    here inherits that calibration and is an extrapolation for young/athletic users.
 
-References:
+References (every DOI below resolved against api.crossref.org):
   Cramer MN, Jay O (2019). Partitional calorimetry. J Appl Physiol 126(2):267–277.
-  Wolf ST et al. (2021). Critical environmental limits (PSU HEAT). J Appl Physiol.
-  Vecellio DJ et al. (2021). Evaluating the 35 °C wet-bulb threshold. J Appl Physiol.
-  ISO 7933:2009 (required evaporation / wreq framework).
-  Worker mode should additionally be benchmarked against Foster et al. (2021)
-  empirical Physical Work Capacity model (future work).
+    DOI 10.1152/japplphysiol.00191.2018.
+    Framing/method reference only — no equation or constant in this file is taken
+    from it. It is cited for the Ereq/Emax partitional framework, nothing more.
+  Wolf ST, Cottle RM, Vecellio DJ, Kenney WL (2022). Critical environmental limits
+    for young, healthy adults (PSU HEAT Project). J Appl Physiol 132(2):327–333.
+    DOI 10.1152/japplphysiol.00737.2021.
+  Vecellio DJ, Wolf ST, Cottle RM, Kenney WL (2022). Evaluating the 35 °C wet-bulb
+    temperature adaptability threshold for young, healthy subjects (PSU HEAT
+    Project). J Appl Physiol 132(2):340–345. DOI 10.1152/japplphysiol.00738.2021.
+    (Both PSU HEAT papers were previously cited here as "2021"; they are 2022.)
+  ISO 7933:2004, Ergonomics of the thermal environment — Analytical determination and
+    interpretation of heat stress using calculation of the predicted heat strain.
+    Source of w_max (0.85 / 1.0) ONLY. It is NOT the source of M_sustainable, of the
+    respiratory equations, or of re_cl — see the comments on those lines.
+  Foster J, Smallcombe JW, Hodder S, Jay O, Flouris AD, Nybo L, Havenith G (2021).
+    An advanced empirical model for quantifying the impact of heat and climate change
+    on human physical work capacity. Int J Biometeorol 65(7):1215–1229.
+    DOI 10.1007/s00484-021-02105-0.
+    Aspirational only: worker mode is NOT benchmarked against this model today.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Shared heat-transfer primitives, imported so the ceiling is computed with exactly
+# the same physics as the PHS engine. Their provenance is NOT all ISO 7933:2004,
+# despite phs.py's header block saying so:
+#   _pa, _psk_s — Antoine-form saturation vapour pressure; the ISO 7933:2004 form.
+#   _LR  = 16.5 K/kPa. The Gagge/ASHRAE Lewis relation. ISO 7933:2004 uses 16.7
+#          (it divides by 16.7 when forming Rt,dyn). Emax here is therefore ~1.2%
+#          below the ISO value → the ceiling is slightly conservative.
+#   _HR  = 4.0 W/m²·K, a FIXED linearised radiative coefficient. HeatSafe's own
+#          choice. NOT from ISO 7933:2004, which computes hr from the Stefan–Boltzmann
+#          law at every step (hr ≈ 4.5–6 W/m²·K for clothed skin), and not from ISO
+#          7726 either. 4.0 under-states radiant exchange in BOTH directions — most
+#          importantly it under-states radiant heat GAIN under sun (tr > tsk).
+#   _hc  — max(2.38·|tsk−ta|^0.25, 8.7·va^0.6). ISO 7933:2004's forced-convection
+#          branch is 3.5 + 5.2·va for va ≤ 1 m/s and 8.7·va^0.6 above; HeatSafe drops
+#          the low-wind branch, so hc is under-stated below ~0.85 m/s.
+# All three deviations change this module's output. Numbers left untouched.
+#   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 from .phs import _HR, _LR, _hc, _pa, _psk_s
 
-# Resting metabolic rate (~1.1 MET). If the ceiling falls to/below this, even
-# rest is uncompensable → STOP rather than a "reduce to X" target.
+# Resting metabolic rate. 65 W/m² is the ISO 8996:2021 metabolic-rate class 0
+# ("resting"; tabulated as 65 W/m², range 55–70), which is ~1.1 MET on the ISO 8996
+# convention of 1 MET = 58.2 W/m². The value is sound; note only that phs.py uses a
+# different resting figure for rest segments (_REST_MET = 1.2 MET ≈ 70 W/m²), so the
+# two are not aligned.
+# The RULE built on it — "if the ceiling falls to/below resting metabolism, even rest
+# is uncompensable → STOP rather than a 'reduce to X' target" — is HeatSafe's own.
+# NOT from ISO 7933:2004, which has no STOP output at all: it caps exposure with a
+# maximum allowable exposure time (Dlim) instead. Chosen because a "reduce your effort
+# by X%" message is meaningless once the target falls below the metabolic floor a
+# living body cannot go under. Unvalidated.
 _RESTING_M = 65.0  # W/m²
 
 
@@ -69,20 +157,55 @@ def sustainable_effort(
     acclimatized: bool,
     w_ext: float = 0.0,  # external mechanical work (W/m²); 0 for walking/manual work
 ) -> EffortCeiling:
-    """Compute the steady-state sustainable-effort ceiling. See module docstring."""
+    """Compute the steady-state sustainable-effort ceiling.
+
+    HeatSafe's own model — see the module docstring for what is standard here and
+    what is not. Unvalidated against measured critical-limit data.
+    """
     pa = _pa(ta, rh)
     psk = _psk_s(tsk)
     hc = _hc(tsk, ta, va)
+    # Clothing area factor. fcl = 1 + 0.31·Icl(clo) is the ISO 9920 regression (the
+    # form phs.py uses, kept identical here for consistency). It is NOT ISO 7933:2004's
+    # own clothing area factor, which is fcl = 1 + 0.3·Icl(clo). The 0.01/clo difference
+    # is negligible but it is a difference, so it is stated rather than papered over.
     fcl = 1.0 + 0.31 * icl
+    # Clothing evaporative resistance (m²·kPa/W). Source not identified. Inherited from
+    # the RegulHeat predecessor; provenance unverified. It is NOT the ISO 7933:2004
+    # evaporative resistance: PHS forms Rt,dyn = Itot,dyn / im,dyn / 16.7 from the
+    # static moisture-permeability index im,st = 0.38, which for intrinsic clothing
+    # insulation works out near 0.024 m²·kPa/W per clo, not 0.0168. A lower resistance
+    # means a HIGHER Emax and therefore a HIGHER (more permissive) ceiling. Value left
+    # exactly as inherited; identical to phs.py so the two stay self-consistent.
+    #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     re_cl = 0.0168 * icl
 
     cr = hc * fcl * (tsk - ta) + _HR * fcl * (tsk - tr)          # signed dry exchange
     emax = _LR * hc * (psk - pa) / (1.0 + re_cl * _LR * hc)      # may be ≤ 0 (supersaturated)
+    # Maximum skin wettedness — a genuine ISO 7933:2004 value (0.85 non-acclimatised,
+    # 1.0 acclimatised), matching iso_tre.py and the pythermalcomfort PHS reference
+    # implementation. This citation is real; it is the one thing here ISO 7933 does say.
     w_max = 1.0 if acclimatized else 0.85
 
+    # Respiratory heat losses. These are the Fanger / ASHRAE respiratory terms used in
+    # the PMV (ISO 7730) and Gagge two-node formulations:
+    #     Cres = 0.0014·M·(34 − ta)          [ta in °C]
+    #     Eres = 0.0173·M·(5.867 − pa)       [pa in kPa; = 0.0023·M·(44 − pa[mmHg])]
+    # They are NOT the ISO 7933:2004 PHS respiratory equations, which are
+    #     Cres = 0.001516·M·(28.56 − 0.885·ta + 0.641·pa)
+    #     Eres = 0.00127·M·(59.34 + 0.53·ta − 11.63·pa)
+    # so the module's former claim to be "inverting the ISO 7933 heat balance" was
+    # false for these two terms. In hot conditions the PHS form predicts a somewhat
+    # larger Eres, hence a smaller Ereq and a slightly HIGHER ceiling than computed
+    # here. Values left exactly as they are (and identical to phs.py).
+    #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     cres = 0.0014 * m_wm2 * (34.0 - ta)
     eres = 0.0173 * m_wm2 * (5.867 - pa)
     ereq = m_wm2 - w_ext - cres - eres - cr
+    # First-order inversion — Cres/Eres/(C+R)/Emax are frozen at the current M and Tsk
+    # rather than re-solved at M_sustainable. See the module docstring for the exact
+    # fixed-point form and the sign of the resulting bias (this returns an optimistic,
+    # i.e. too-high, ceiling).
     m_sus = m_wm2 - ereq + w_max * max(emax, 0.0)
 
     stop = emax <= 0.0 or m_sus <= _RESTING_M

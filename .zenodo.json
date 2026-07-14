@@ -1,21 +1,22 @@
 {
   "title": "HeatSafe: Open-source heat-strain assessment for sedentary, occupational, and sport populations",
-  "description": "HeatSafe couples ISO 7243 WBGT screening with a population-appropriate thermoregulatory engine: the Gagge 2-node model (Ji 2022) for sedentary assessment, the ISO 7933:2009 Predicted Heat Strain model for occupational work, and the JOS-3 17-segment model (Takahashi 2021) for a beta sport-screening mode. Population stratification by sex and age adjusts sweat capacity and baseline core temperature (Havenith 2001; Gagnon & Kenny 2012; Kenney & Munce 2003). Every coefficient and validation limit traces to a primary source; each mode states its validated envelope. The engine has no compiled or JIT dependencies and runs unmodified in the browser under WebAssembly, so results are reproducible from a web browser alone. Licensing: the citable science engine (packages/heatsafe-core) is MIT; the web application (apps/) is AGPL-3.0-or-later — see LICENSING.md.",
+  "description": "HeatSafe couples ISO 7243 WBGT screening with a population-appropriate thermoregulatory engine: a 2-node model for sedentary assessment (the older-adult variant of Ji et al. 2022 — see scope limit below), an ISO 7933:2004-style Predicted Heat Strain balance for occupational work, and the JOS-3 17-segment model (Takahashi et al. 2021) for a beta sport-screening mode. The engine has no compiled or JIT dependencies and runs unmodified in the browser under WebAssembly, so results are reproducible from a web browser alone. SCOPE LIMITS AND PROVENANCE (v1.1.0): HeatSafe is NOT an ISO-conformant implementation — its heat balance follows ISO 7933:2004 in shape but not in every coefficient, and the departures are documented at each definition in the source. Many constants and all core-temperature threshold ladders are HeatSafe's own choices with no published source; they are labelled as such in the code and enumerated in docs/REFERENCES.md. The sedentary engine is calibrated for OLDER ADULTS; applying it to young or athletic individuals is an unvalidated extrapolation. Sport mode reports no fluid-loss figure (see docs/SCIENCE_LOG.md). HeatSafe descends from a predecessor project (RegulHeat) built with LLM assistance; a v1.1.0 audit of 281 scientific claims found 190 defects, including 34 fabricated citations, which have been corrected — the record is in docs/REFERENCES.md, and known open defects (including a low bias in outdoor WBGT) are in docs/DECISIONS.md. Licensing: the citable science engine (packages/heatsafe-core) is MIT; the web application (apps/) is AGPL-3.0-or-later — see LICENSING.md.",
   "creators": [
     { "name": "Kaced, Yazid", "orcid": "0009-0009-1485-0640" }
   ],
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": { "id": "MIT" },
   "upload_type": "software",
   "access_right": "open",
   "keywords": [
     "heat stress", "thermoregulation", "ISO 7933", "ISO 7243", "WBGT",
-    "Gagge two-node model", "JOS-3", "occupational health", "sport science",
-    "population stratification"
+    "two-node model", "JOS-3", "occupational health", "sport science",
+    "scientific reproducibility"
   ],
   "related_identifiers": [
-    { "identifier": "10.1016/j.buildenv.2022.109385", "relation": "isDocumentedBy", "scheme": "doi" },
+    { "identifier": "10.1007/s12273-022-0890-3", "relation": "isDocumentedBy", "scheme": "doi" },
     { "identifier": "10.1016/j.enbuild.2020.110575", "relation": "isDocumentedBy", "scheme": "doi" },
-    { "identifier": "10.1152/jappl.2001.90.5.1943", "relation": "isDocumentedBy", "scheme": "doi" }
+    { "identifier": "10.1080/23328940.2023.2210477", "relation": "isDocumentedBy", "scheme": "doi" },
+    { "identifier": "10.1016/S0003-4878(00)00030-2", "relation": "isDocumentedBy", "scheme": "doi" }
   ]
 }

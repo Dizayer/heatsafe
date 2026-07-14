@@ -55,7 +55,11 @@ def test_hard_exercise_in_heat_raises_core_and_flags():
     assert r.tre_final > r.tre_series[0]
     assert 38.5 <= r.tre_max <= 42.0
     assert r.tre_caution is True
-    assert r.total_sw_vol_l > 0.3          # meaningful fluid loss
+    # Sport mode reports no fluid loss (see exercise.py); the heat-shedding signal is
+    # evaporative coverage, which must show a real shortfall under this load.
+    assert r.total_sw_vol_l is None
+    assert r.hydration_supported is False
+    assert 0.0 <= r.evap_coverage_pct < 100.0
     tsi = sport_thermal_strain(r)
     assert 0.0 <= tsi <= 10.0
 
@@ -76,7 +80,9 @@ def test_series_length_matches_duration():
     )
     assert len(r.tre_series) == 40
     assert len(r.tsk_series) == 40
-    assert len(r.swp_series) == 40
+    assert len(r.evap_coverage_series) == 40
+    # No sweat series in sport mode — it would have to be derived from evaporated sweat.
+    assert r.swp_series == []
 
 
 # ------------------------------------------------------------------- assess()

@@ -59,6 +59,7 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
 
   const overallStyle = RISK_STYLE[a.overall.level] ?? { bg: 'var(--ink-3)', ink: '#fff' };
   const c = a.overall.components;
+  const cov = a.overall.evaporative_coverage;
 
   const doPng = () => {
     const svg = chartWrap.current?.querySelector('svg');
@@ -69,7 +70,13 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
   const chips: string[] = [];
   if (iv.precooling) chips.push(`Pre-cooling −${u.dTemp(iv.precool_delta_c).toFixed(1)}${u.tempU}`);
   if (iv.cooling_power_w) chips.push(`Active cooling ${iv.cooling_power_w} W`);
-  if (iv.precipitation_mm_h) chips.push(`Rain −${iv.rain_sweat_reduction_pct}% sweat`);
+  // Rain reduces predicted body-water loss only where that is modelled. In sport mode the
+  // reduction is 0 by construction, so name the rain without claiming a sweat saving.
+  if (iv.precipitation_mm_h) {
+    chips.push(iv.rain_sweat_reduction_pct > 0
+      ? `Rain −${iv.rain_sweat_reduction_pct}% sweat`
+      : `Rain ${iv.precipitation_mm_h} mm/h`);
+  }
 
   const dlimText = tl.reached_limit
     ? `${tl.dlim_min} min`
@@ -120,9 +127,27 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
             detail={`${c.environment.label} · WBGT ${u.fmtWbgt(a.wbgt_effective)}${u.tempU}`} />
           <Signal name="Core temp" sev={c.core_temp.severity}
             detail={`${SEV_LABELS[c.core_temp.severity]} · peak ${u.fmtTemp(c.core_temp.peak_c, 1)}${u.tempU}`} />
-          <Signal name="Dehydration" sev={c.dehydration.severity}
-            detail={c.dehydration.level[0].toUpperCase() + c.dehydration.level.slice(1)} />
+          {/* Dehydration is a severity driver only where a validated sweat model backs it. */}
+          {c.dehydration && (
+            <Signal name="Dehydration" sev={c.dehydration.severity}
+              detail={cap(c.dehydration.level)} />
+          )}
         </div>
+
+        {/* Evaporative shortfall — the escalating signal. Explanatory, not a severity driver:
+            a coverage shortfall is *why* core temperature climbs, and the Core temp signal
+            already carries that consequence. Shown only when the environment is uncompensable,
+            so it appears exactly when it matters and stays quiet when it does not. */}
+        {cov.band !== 'compensable' && (
+          <div style={{
+            marginTop: 12, padding: '11px 13px', borderRadius: 9, fontSize: 13, lineHeight: 1.5,
+            background: cov.band === 'no_evaporative_cooling' ? 'var(--critical-weak)' : 'var(--warning-weak)',
+            color: cov.band === 'no_evaporative_cooling' ? 'var(--critical-ink)' : 'var(--warning-ink)',
+          }}>
+            <b>{cov.headline}</b>{' '}
+            <span style={{ fontWeight: 400 }}>{cov.detail}</span>
+          </div>
+        )}
 
         {a.overall.note && (
           <div style={{ marginTop: 12, padding: '9px 12px', background: 'var(--critical-weak)', color: 'var(--critical-ink)', borderRadius: 9, fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>
@@ -149,7 +174,9 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
       <div className="card" style={{ padding: 18 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
           <h3 style={{ fontSize: 15 }}>Safe exposure
-            <Info text="Duration-limited exposure (Dlim): the earliest of the core-temperature limit (danger threshold) and the body-water-loss limit, per ISO 7933. An estimate, not a guarantee." />
+            <Info text={p.hydration_supported
+              ? 'Duration-limited exposure (Dlim): the earliest of the core-temperature limit (danger threshold) and the body-water-loss limit, per ISO 7933. An estimate, not a guarantee.'
+              : 'Duration-limited exposure (Dlim): the core-temperature limit (danger threshold). Sport mode has no body-water-loss limit, because no validated sweat model covers this envelope — so this figure is bounded by core temperature alone. An estimate, not a guarantee.'} />
           </h3>
           <div style={{ fontSize: 22, fontWeight: 750, color: tl.reached_limit ? 'var(--critical-ink)' : 'var(--good-ink)', fontVariantNumeric: 'tabular-nums' }}>
             {dlimText}
@@ -162,7 +189,11 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
           <TimeChip label="Caution" min={tl.t_caution} tone="var(--warning-ink)" />
           <TimeChip label="Warning" min={tl.t_warning} tone="var(--serious-ink)" />
           <TimeChip label="Danger" min={tl.t_danger} tone="var(--critical-ink)" />
-          <TimeChip label="Water limit" min={tl.dlim_water_min} tone="var(--accent-ink)" />
+          {/* No water limit in sport mode — omitted rather than rendered as an empty "–",
+              which would read as "the water limit is never reached". */}
+          {p.hydration_supported && (
+            <TimeChip label="Water limit" min={tl.dlim_water_min} tone="var(--accent-ink)" />
+          )}
         </div>
       </div>
 
@@ -181,24 +212,50 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
       {/* Comparison deltas */}
       {pinned && <CompareRow a={a} b={pinned} u={u} />}
 
-      {/* Stat tiles */}
+      {/* Stat tiles.
+          Evaporative cooling is present in every mode — it replaced skin wettedness, which
+          pins at 100% in exactly the conditions you need it to discriminate.
+          The three hydration tiles appear only where a validated sweat model backs them
+          (worker / sedentary). Sport therefore shows a 4-tile grid, the ISO modes a 6-tile
+          grid; both fill the auto-fit rows evenly, so nothing is left as a ragged gap. */}
       <div className="tiles">
         <Tile k="Peak core temp" v={u.fmtTemp(p.tre_max, 1)} u={u.tempU}
           tip="Highest predicted core (rectal-proxy) temperature. 42 °C is the model-validity ceiling, not a clinical limit." />
         <Tile k="Final core temp" v={u.fmtTemp(p.tre_final, 1)} u={u.tempU} />
-        <Tile k="Dehydration risk" v={p.dehydration_risk[0].toUpperCase() + p.dehydration_risk.slice(1)}
-          tip="From predicted total sweat loss vs body mass, thresholds adjusted for acclimatization (Sawka 2007)." />
-        <Tile k="Fluid to replace" v={u.fmtVol(p.fluid_intake_l)} u={u.volU}
-          tip="≈80% of predicted total sweat loss over the session (Sawka 2007)." />
-        {beta && a.thermal_strain_index !== null ? (
+        <Tile k="Evaporative cooling" v={p.evap_coverage_pct.toFixed(0)} u="%"
+          tip="Share of the heat you must shed that the air can physically absorb. Below 100% the surplus accumulates as body heat, and the sweat that cannot evaporate drips off — water lost for no cooling." />
+        {beta && a.thermal_strain_index !== null && (
           <Tile k="Thermal strain (0–10)" v={a.thermal_strain_index.toFixed(1)}
             tip="Core-temperature strain index. The heart-rate term of Moran's PSI is omitted — HeatSafe has no HR input." />
-        ) : (
-          <Tile k="Skin wettedness" v={(p.wreq_final * 100).toFixed(0)} u="%"
-            tip="Fraction of skin covered by sweat at the end. 100% = evaporative cooling is maxed out." />
         )}
-        <Tile k="Sweat rate" v={u.fmtVol(p.sw_vol_lh)} u={u.volRateU} />
+        {p.hydration_supported && (
+          <>
+            <Tile k="Dehydration risk" v={cap(p.dehydration_risk!)}
+              tip="From predicted body-water loss (ISO 7933 required sweat rate) vs body mass, with thresholds adjusted for acclimatization." />
+            <Tile k="Fluid to replace" v={u.fmtVol(p.fluid_intake_l!)} u={u.volU}
+              tip="≈80% of predicted total sweat loss over the session." />
+            <Tile k="Sweat rate" v={u.fmtVol(p.sw_vol_lh!)} u={u.volRateU}
+              tip="ISO 7933 predicted sweat rate, capped at the physiological maximum." />
+          </>
+        )}
       </div>
+
+      {/* Why there is no fluid figure in sport mode. Stated plainly, in place of the tiles
+          that used to sit here — an empty slot would read as "nothing to worry about". */}
+      {!p.hydration_supported && (
+        <div className="card" style={{ padding: '14px 18px' }}>
+          <h3 style={{ fontSize: 14, marginBottom: 6 }}>
+            No fluid-loss estimate in sport mode
+            <Info text="Sweat rate varies roughly two-fold between athletes at the same workload in the same environment (Baker 2019), driven by up to fivefold differences in sweat-gland volume that no environment-driven model can observe. No published equation predicts secreted sweat inside this envelope. A single number would be false precision, so none is given." />
+          </h3>
+          <div style={{ fontSize: 13, color: 'var(--ink-3)', lineHeight: 1.5 }}>
+            Sweat rate differs about two-fold between athletes under identical conditions, so no
+            model can put a trustworthy number on <i>your</i> fluid loss. Measure it instead:
+            weigh yourself before and after, add what you drank, subtract what you passed —
+            each 1&nbsp;kg lost ≈ 1&nbsp;L of sweat.
+          </div>
+        </div>
+      )}
 
       {/* Recommendations */}
       <div className="card" style={{ padding: 18 }}>
@@ -239,6 +296,8 @@ function TimeChip({ label, min, tone }: { label: string; min: number | null; ton
 }
 
 // Dehydration category → the 4-colour severity scale (low=green … critical=red).
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
 const DEH_ORDER = ['low', 'moderate', 'high', 'critical'];
 const dehStyle = (lvl: string) => RISK_STYLE[SEV_NAMES[Math.max(0, DEH_ORDER.indexOf(lvl))]] ?? { bg: 'var(--ink-3)', ink: '#fff' };
 const overallBg = (x: Assessment) => (RISK_STYLE[x.overall.level] ?? { bg: 'var(--ink-3)' }).bg;
@@ -292,12 +351,23 @@ function CompareRow({ a, b, u }: { a: Assessment; b: Assessment; u: ReturnType<t
   const dWb = a.wbgt_effective - b.wbgt_effective;
   const dCore = a.phs.tre_max - b.phs.tre_max;
   const dExpo = aExpo - bExpo;
-  const dFluid = a.phs.fluid_intake_l - b.phs.fluid_intake_l;
-  const dDeh = DEH_ORDER.indexOf(a.phs.dehydration_risk) - DEH_ORDER.indexOf(b.phs.dehydration_risk);
   const dRisk = a.overall.severity - b.overall.severity;
 
+  // Evaporative coverage: goodIsDown = false — MORE coverage is better.
+  const dCov = a.phs.evap_coverage_pct - b.phs.evap_coverage_pct;
+
+  // Hydration rows are comparable only when BOTH runs report a hydration figure.
+  // A delta between a real volume and an absent one is meaningless, and a fluid delta was
+  // the single most hazardous artifact of the pre-v1.1.0 bug: because the old figure fell
+  // as humidity rose, the compare view would state that the *hotter, wetter* scenario
+  // needed LESS fluid. Never render a hydration delta the model cannot stand behind.
+  const cmpHydration = a.phs.hydration_supported && b.phs.hydration_supported;
+  const dFluid = cmpHydration ? a.phs.fluid_intake_l! - b.phs.fluid_intake_l! : 0;
+  const dDeh = cmpHydration
+    ? DEH_ORDER.indexOf(a.phs.dehydration_risk!) - DEH_ORDER.indexOf(b.phs.dehydration_risk!)
+    : 0;
+
   const expoStr = (x: Assessment, mins: number) => (x.timeline.reached_limit ? `${mins} min` : `>${mins} min`);
-  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
   return (
     <div className="card" style={{ padding: '14px 16px' }}>
@@ -339,16 +409,25 @@ function CompareRow({ a, b, u }: { a: Assessment; b: Assessment; u: ReturnType<t
           <CmpRow label="Peak core" color={col(dCore)}
             bCell={`${u.fmtTemp(b.phs.tre_max, 1)}${u.tempU}`} aCell={`${u.fmtTemp(a.phs.tre_max, 1)}${u.tempU}`}
             delta={dCore === 0 ? '–' : `${sgn(u.dTemp(dCore))}${u.dTemp(dCore).toFixed(1)}${u.tempU}`} />
-          <CmpRow label="Dehydration" color={col(dDeh)}
-            bCell={<Pill bg={dehStyle(b.phs.dehydration_risk).bg} ink={dehStyle(b.phs.dehydration_risk).ink}>{cap(b.phs.dehydration_risk)}</Pill>}
-            aCell={<Pill bg={dehStyle(a.phs.dehydration_risk).bg} ink={dehStyle(a.phs.dehydration_risk).ink}>{cap(a.phs.dehydration_risk)}</Pill>}
-            delta={<span style={{ fontSize: 15 }}>{arrow(dDeh)}</span>} />
+          {/* Evaporative cooling replaces the fluid delta as the universal second signal.
+              More is better, so goodIsDown = false. */}
+          <CmpRow label="Evap. cooling" color={col(dCov, false)}
+            bCell={`${b.phs.evap_coverage_pct.toFixed(0)}%`} aCell={`${a.phs.evap_coverage_pct.toFixed(0)}%`}
+            delta={dCov === 0 ? '–' : `${sgn(dCov)}${dCov.toFixed(0)}%`} />
           <CmpRow label="Safe exposure" color={col(dExpo, false)}
             bCell={expoStr(b, bExpo)} aCell={expoStr(a, aExpo)}
             delta={dExpo === 0 ? '–' : `${sgn(dExpo)}${dExpo} min`} />
-          <CmpRow label="Fluid to replace" color={col(dFluid)}
-            bCell={`${u.fmtVol(b.phs.fluid_intake_l)} ${u.volU}`} aCell={`${u.fmtVol(a.phs.fluid_intake_l)} ${u.volU}`}
-            delta={dFluid === 0 ? '–' : `${sgn(u.toVol(dFluid))}${u.fmtVol(dFluid)} ${u.volU}`} />
+          {cmpHydration && (
+            <>
+              <CmpRow label="Dehydration" color={col(dDeh)}
+                bCell={<Pill bg={dehStyle(b.phs.dehydration_risk!).bg} ink={dehStyle(b.phs.dehydration_risk!).ink}>{cap(b.phs.dehydration_risk!)}</Pill>}
+                aCell={<Pill bg={dehStyle(a.phs.dehydration_risk!).bg} ink={dehStyle(a.phs.dehydration_risk!).ink}>{cap(a.phs.dehydration_risk!)}</Pill>}
+                delta={<span style={{ fontSize: 15 }}>{arrow(dDeh)}</span>} />
+              <CmpRow label="Fluid to replace" color={col(dFluid)}
+                bCell={`${u.fmtVol(b.phs.fluid_intake_l!)} ${u.volU}`} aCell={`${u.fmtVol(a.phs.fluid_intake_l!)} ${u.volU}`}
+                delta={dFluid === 0 ? '–' : `${sgn(u.toVol(dFluid))}${u.fmtVol(dFluid)} ${u.volU}`} />
+            </>
+          )}
         </div>
       </div>
     </div>

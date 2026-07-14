@@ -3,7 +3,7 @@ ISO 7933 Annex F Reference Scenario Validation
 ===============================================
 
 Validates our hybrid Gagge + ISO 7933 model against the 5 standard
-reference scenarios defined in ISO 7933:2009 Annex F and reproduced
+reference scenarios defined in ISO 7933:2004 Annex F and reproduced
 in Ioannou et al. (2019) Table 3.
 
 PURPOSE:
@@ -72,7 +72,7 @@ CONCLUSION:
     physiologically realistic (Havenith 2001) than ISO's algebraic Tre model.
 
 References:
-    ISO 7933:2009 Annex F
+    ISO 7933:2004 Annex F
     Ioannou LG et al. (2019). Int J Environ Res Public Health. 16:4103.
     Malchaire J et al. (2001). Ann Occup Hyg. 45(2):123-135.
     Havenith G (2001). J Appl Physiol. 90(5):1943-1954.
@@ -121,11 +121,17 @@ def _pa_to_rh(ta: float, pa_iso: float) -> float:
     """
     Back-calculate RH (%) such that _pa(ta, rh) == pa_iso.
 
-    Our model uses: _pa(ta, rh) = 0.1333 × exp(18.956 - 4030.18/(ta+235)) × rh/100
-    So: P_sat = 0.1333 × exp(18.956 - 4030.18/(ta+235))
+    Our model uses: _pa(ta, rh) = 0.1 × exp(18.956 - 4030.18/(ta+235)) × rh/100
+    So: P_sat = 0.1 × exp(18.956 - 4030.18/(ta+235))
         RH = pa_iso / P_sat × 100
+
+    NOTE: before v1.1.0 both this helper and _pa used 0.1333, so the bug cancelled
+    here and the ISO scenarios silently ran ~25% drier than Annex F specifies (the
+    Tre engine, iso_tre.py, uses the *correct* Tetens formula, so a single `rh` input
+    produced two different vapour pressures inside one compute_phs() call).  These
+    scenarios only became faithful to ISO 7933 once the unit bug was fixed.
     """
-    p_sat = 0.1333 * math.exp(18.956 - 4030.18 / (ta + 235.0))
+    p_sat = 0.1 * math.exp(18.956 - 4030.18 / (ta + 235.0))
     return pa_iso / p_sat * 100.0
 
 

@@ -17,6 +17,17 @@ def _hard_sport(**kw):
     return assess(**base)
 
 
+def _hard_worker(**kw):
+    """Worker mode — the ISO 7933 path, which *does* report a defensible sweat volume."""
+    base = dict(
+        mode="worker", ta=34, rh=55, va=1.0, duration_min=60,
+        activity="Heavy manual", intensity="heavy", solar=600, outdoor=True,
+        weight_kg=72, height_cm=178, age=30, sex="male", acclimatation="non",
+    )
+    base.update(kw)
+    return assess(**base)
+
+
 # ----------------------------------------------------------------- timeline/Dlim
 def test_timeline_shape_and_monotonic_crossings():
     a = _hard_sport()
@@ -40,11 +51,58 @@ def test_dlim_binds_to_earliest_limit():
 
 
 def test_series_has_cumulative_sweat_same_length():
-    a = _hard_sport()
+    """Worker mode (ISO 7933) reports a cumulative body-water-loss series."""
+    a = _hard_worker()
     n = len(a.series["minutes"])
     assert len(a.series["sweat_cum"]) == n
     cum = a.series["sweat_cum"]
     assert all(cum[i] <= cum[i + 1] + 1e-9 for i in range(n - 1))  # non-decreasing
+
+
+def test_sport_reports_no_hydration_figures():
+    """Sport mode must report NO fluid-loss number — see exercise.py / SCIENCE_LOG.
+
+    Before v1.1.0 it integrated JOS-3's Esk (sweat that EVAPORATED) and called the result
+    body-water loss. Sweat that drips off unevaporated costs water and buys no cooling, so
+    that figure was a 5-8x under-report in humid heat — and, because Emax collapses as the
+    air saturates, it FELL as conditions grew more dangerous.
+    """
+    a = _hard_sport()
+    assert a.phs["hydration_supported"] is False
+    for k in ("total_sw_vol_l", "fluid_intake_l", "sw_vol_lh", "swp_wm2", "dehydration_risk"):
+        assert a.phs[k] is None, f"sport must not report {k}"
+    assert a.series["sweat_cum"] == []
+    assert a.series["swp"] == []
+    # The verdict must not carry a dehydration component it cannot support.
+    assert "dehydration" not in a.overall["components"]
+    # ...and the hydration advice must be the weigh-in protocol, not a volume.
+    assert a.recommendations["fluid_per_15min_ml"] is None
+    assert "weigh yourself" in a.recommendations["hydration_message"].lower()
+
+
+def test_evaporative_coverage_falls_as_humidity_rises():
+    """THE regression test for the inverted-hydration bug.
+
+    Evaporative coverage must DECREASE monotonically as humidity rises, because Emax
+    collapses while Ereq does not. The figure it replaced did the exact opposite: it
+    reported *less* fluid loss the more dangerous the air became. If this ever inverts
+    again, the replacement signal has inherited the original defect.
+    """
+    covs = [
+        _hard_sport(rh=rh, solar=0, outdoor=False, va=1.0).phs["evap_coverage_pct"]
+        for rh in (30, 50, 70, 90)
+    ]
+    assert covs == sorted(covs, reverse=True), f"coverage must fall with humidity, got {covs}"
+    assert covs[0] > covs[-1], f"no discrimination across humidity: {covs}"
+
+
+def test_evaporative_coverage_present_in_every_mode():
+    """Coverage is derived from each engine's own Ereq/Emax, so it exists everywhere."""
+    for a in (_hard_sport(), _hard_worker()):
+        cov = a.phs["evap_coverage_pct"]
+        assert 0.0 <= cov <= 100.0
+        assert len(a.series["evap_coverage"]) == len(a.series["minutes"])
+        assert a.overall["evaporative_coverage"]["headline"]
 
 
 # ----------------------------------------------------------------- active cooling
@@ -105,12 +163,21 @@ def test_rain_keeps_nonacc_saturation_bump():
 
 # ----------------------------------------------------------------- precipitation
 def test_rain_reduces_sweat_and_fluid_not_core():
-    dry = _hard_sport()
-    wet = _hard_sport(precipitation=5.0)  # moderate rain → 30%
+    dry = _hard_worker()
+    wet = _hard_worker(precipitation=5.0)  # moderate rain → 30%
     assert wet.phs["total_sw_vol_l"] < dry.phs["total_sw_vol_l"]
     assert wet.phs["fluid_intake_l"] < dry.phs["fluid_intake_l"]
     assert wet.interventions["rain_sweat_reduction_pct"] == 30
     # Conservative: rain must NOT lower predicted core temperature
+    assert wet.phs["tre_max"] == pytest.approx(dry.phs["tre_max"], abs=1e-6)
+
+
+def test_rain_is_a_noop_in_sport_mode():
+    """Rain must not manufacture a hydration figure where the model reports none."""
+    dry = _hard_sport()
+    wet = _hard_sport(precipitation=5.0)
+    assert wet.phs["total_sw_vol_l"] is None
+    assert wet.interventions["rain_sweat_reduction_pct"] == 0
     assert wet.phs["tre_max"] == pytest.approx(dry.phs["tre_max"], abs=1e-6)
 
 

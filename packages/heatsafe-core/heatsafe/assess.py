@@ -6,7 +6,7 @@ consumer. It wires the environment → WBGT/risk (ISO 7243) and the subject +
 activity → the mode-appropriate thermoregulatory engine:
 
     sedentary → Gagge 2-node (Ji 2022)          [heatsafe.models.phs]
-    worker    → ISO 7933:2009 Predicted Heat Strain [heatsafe.models.phs]
+    worker    → ISO 7933:2004 Predicted Heat Strain [heatsafe.models.phs]
     sport     → JOS-3 17-segment (beta/screening) [heatsafe.models.exercise]
 
 It returns an :class:`Assessment` with a ``to_dict()`` for JSON serialisation,
@@ -54,34 +54,47 @@ MODES = ("sedentary", "worker", "sport")
 # Per-mode honesty / validated-envelope metadata surfaced in the UI.
 ENVELOPE: dict[str, dict] = {
     "sedentary": {
-        "engine": "Gagge 2-node (Ji 2022)",
+        # The engine is Ji et al. (2022)'s bioheat model for OLDER PEOPLE — elderly set-points,
+        # blunted vasomotor gain, restricted skin blood flow (see _gagge_ji.py). HeatSafe runs it
+        # for everyone, so this must not be badged as validated for adults 18–80.
+        "engine": "2-node, older-adult variant (Ji et al. 2022)",
         "status": "validated",
         "summary": "Untrained, elderly or vulnerable individuals at low activity.",
-        "validated_range": "Metabolic rate ~1–5 MET; adults 18–80.",
+        "validated_range": "Calibrated for OLDER ADULTS. Metabolic rate ~1–5 MET.",
         "caveats": [
+            "Calibrated for older adults — predictions for young or fit individuals are an "
+            "unvalidated extrapolation and tend to over-predict their strain.",
             "Population-average corrections (sex, age) — not an individual prediction.",
             "Not validated for children, pregnancy, or impaired thermoregulation.",
+            "Core-temperature thresholds are HeatSafe's own — no standard defines a three-tier ladder.",
         ],
     },
     "worker": {
-        "engine": "ISO 7933:2009 Predicted Heat Strain",
+        "engine": "ISO 7933:2004-style Predicted Heat Strain",
         "status": "validated",
-        "summary": "Occupational manual work — the international ISO standard.",
-        "validated_range": "Metabolic rate 100–450 W/m² (Malchaire 2001, 672 field observations).",
+        "summary": "Occupational manual work — ISO-based, but not a conformant implementation.",
+        "validated_range": "Metabolic rate 100–450 W/m² (Malchaire et al. 2001).",
         "caveats": [
             "Steady clothing and moisture transport assumed.",
-            "Vapour-pressure formula (Malchaire) runs ~33% higher Psat than Tetens — internally consistent.",
+            "Heat balance follows ISO 7933:2004 in shape, NOT in every coefficient — the "
+            "departures are documented at each definition in phs.py. Do not describe HeatSafe "
+            "as ISO 7933 compliant.",
+            "Core-temperature thresholds are HeatSafe's own. ISO 7933 defines a single criterion "
+            "(Tre 38.0 °C as an exposure time), not a caution/warning/danger ladder.",
         ],
     },
     "sport": {
-        "engine": "JOS-3 17-segment (Takahashi 2021)",
+        "engine": "JOS-3 17-segment (Takahashi et al. 2021)",
         "status": "beta-screening",
         "summary": "Athletes / exercise — group-level heat-risk SCREENING, not an individual predictor.",
-        "validated_range": "Indoor cycling ergometry, young fit adults, ≤1 h; core-temp ±0.5 °C class after bias correction.",
+        "validated_range": "29 sport/exercise cases across six sports, mostly >1 h continuous "
+                           "(Oyama et al. 2023); ±0.5 °C group-level after bias correction.",
         "caveats": [
             "NOT validated for individual athletes — group-mean only (individuals diverge up to ~1 °C).",
-            "NOT validated for outdoor sun-exposed sport (solar excluded from validation).",
+            "NOT validated for outdoor sun-exposed sport (solar was excluded from the validation).",
             "Not reliable near the 39.5–40 °C exertional-heat-stroke threshold.",
+            "No fluid-loss figure is reported — sweat rate is not predictable to individual "
+            "precision from environmental inputs. See docs/SCIENCE_LOG.md §16.",
             "Cooling and precipitation inputs are coarse screening layers, not validated corrections.",
         ],
     },
@@ -191,7 +204,7 @@ def _phs_to_dict(phs: PHSResult) -> dict:
     d = asdict(phs)
     # Series are returned separately (they can be long); keep scalars in `phs`.
     for k in ("tre_series", "swp_series", "tsk_series", "is_rest_minute",
-              "sweat_cum_l_series"):
+              "sweat_cum_l_series", "evap_coverage_series"):
         d.pop(k, None)
     return d
 
@@ -263,9 +276,12 @@ def _apply_precipitation(phs: PHSResult, precip_mm_h: float,
     """Reduce predicted sweat / dehydration for the external-water contribution.
 
     Returns the applied fraction (0 if no rain).
+
+    No-op in modes that report no hydration figure (sport): there is nothing to reduce,
+    and rain must not be allowed to manufacture one.
     """
     frac = _rain_evap_fraction(precip_mm_h)
-    if frac <= 0.0:
+    if frac <= 0.0 or not phs.hydration_supported:
         return 0.0
     keep = 1.0 - frac
     phs.total_sw_vol_l = round(phs.total_sw_vol_l * keep, 2)
@@ -313,7 +329,9 @@ def _integrated_verdict(risk_name: str, phs: PHSResult, duration_min: int, basis
         core_sev, core_label = 1, "caution threshold"
     else:
         core_sev, core_label = 0, "within range"
-    deh_sev = _DEH_SEV.get(phs.dehydration_risk, 0)
+    # Dehydration contributes only where a validated sweat model backs it (worker /
+    # sedentary). In sport mode it is absent rather than zero — see exercise.py.
+    deh_sev = _DEH_SEV.get(phs.dehydration_risk, 0) if phs.hydration_supported else 0
 
     overall = max(env_sev, core_sev, deh_sev)
     drivers: list[str] = []
@@ -325,7 +343,7 @@ def _integrated_verdict(risk_name: str, phs: PHSResult, duration_min: int, basis
                 f"predicted core temperature reaching the {core_label} "
                 f"(peak {phs.tre_max:.1f} °C over {duration_min} min)"
             )
-        if deh_sev == overall:
+        if phs.hydration_supported and deh_sev == overall:
             drivers.append(f"predicted fluid loss ({phs.dehydration_risk} dehydration risk)")
 
     message = ("No significant heat risk predicted for this scenario."
@@ -336,18 +354,52 @@ def _integrated_verdict(risk_name: str, phs: PHSResult, duration_min: int, basis
                 f"overall level comes from the predicted physiological response, so don't rely on "
                 f"the WBGT category by itself here.")
 
+    components = {
+        "environment": {"severity": env_sev, "level": risk_name, "label": _SEV_LABELS[env_sev]},
+        "core_temp": {"severity": core_sev, "label": core_label, "peak_c": phs.tre_max},
+    }
+    if phs.hydration_supported:
+        components["dehydration"] = {"severity": deh_sev, "level": phs.dehydration_risk}
+
     return {
         "level": _SEV_NAMES[overall],
         "label": _SEV_LABELS[overall],
         "severity": overall,
         "message": message,
         "note": note,
-        "components": {
-            "environment": {"severity": env_sev, "level": risk_name, "label": _SEV_LABELS[env_sev]},
-            "core_temp": {"severity": core_sev, "label": core_label, "peak_c": phs.tre_max},
-            "dehydration": {"severity": deh_sev, "level": phs.dehydration_risk},
-        },
+        "components": components,
+        # Explanatory, not a severity driver: a coverage shortfall is *why* core temperature
+        # climbs, and the core_temp component already carries that consequence. Counting it
+        # again in `overall` would double-count the same physics.
+        "evaporative_coverage": _coverage_context(phs),
     }
+
+
+# Coverage bands. The boundary that matters is 100%: below it the environment is
+# uncompensable, heat accumulates without bound, and sweat begins to drip unevaporated.
+def _coverage_context(phs: PHSResult) -> dict:
+    cov = phs.evap_coverage_pct
+    if cov >= 100.0:
+        headline = "Evaporative cooling can keep up with your heat production."
+        detail = ("Sweat is evaporating about as fast as you produce it, so it is buying you "
+                  "the cooling it costs you in water.")
+        band = "compensable"
+    else:
+        shortfall = round(100.0 - cov)
+        headline = (f"Evaporative cooling can only remove {cov:.0f}% of the heat you are "
+                    f"producing.")
+        detail = (f"The air cannot absorb the other {shortfall}%, so it accumulates as body "
+                  f"heat. Sweat you cannot evaporate drips off — water lost for no cooling. "
+                  f"Sweating harder cannot fix this; only lowering the heat load, moving air "
+                  f"over the skin, or leaving the heat can.")
+        band = "uncompensable" if cov > 0 else "no_evaporative_cooling"
+        if cov <= 0.0:
+            headline = "Evaporative cooling is not physically possible in this air."
+            detail = ("The air is at or beyond skin vapour pressure: sweat cannot evaporate at "
+                      "all, so it provides no cooling whatsoever while still costing you water. "
+                      "There is no safe pacing strategy for this — do not begin.")
+    return {"coverage_pct": round(cov, 1), "band": band,
+            "headline": headline, "detail": detail}
 
 
 def _compute_timeline(phs: PHSResult, weight_kg: float,
@@ -368,12 +420,19 @@ def _compute_timeline(phs: PHSResult, weight_kg: float,
     t_warning = first_cross(phs.threshold_warning)
     t_danger = first_cross(phs.threshold_danger)
 
-    _, _, t_high = _DEHYDRATION_THRESHOLDS.get(
-        acclimatation, _DEHYDRATION_THRESHOLDS["partial"]
-    )
-    water_limit_l = round(t_high / 100.0 * weight_kg, 2)
-    cum = phs.sweat_cum_l_series
-    dlim_water = next((i + 1 for i, v in enumerate(cum) if v >= water_limit_l), None)
+    # Water-loss Dlim requires a defensible body-water-loss series. Sport mode has none
+    # (see exercise.py), so its exposure limit is core-temperature-only — which is stated
+    # in the UI rather than silently implied.
+    if phs.hydration_supported and phs.sweat_cum_l_series:
+        _, _, t_high = _DEHYDRATION_THRESHOLDS.get(
+            acclimatation, _DEHYDRATION_THRESHOLDS["partial"]
+        )
+        water_limit_l = round(t_high / 100.0 * weight_kg, 2)
+        cum = phs.sweat_cum_l_series
+        dlim_water = next((i + 1 for i, v in enumerate(cum) if v >= water_limit_l), None)
+    else:
+        water_limit_l = None
+        dlim_water = None
     dlim_core = t_danger
 
     candidates = [(m, lim) for m, lim in
@@ -604,8 +663,10 @@ def assess(
             "minutes": list(range(1, len(phs.tre_series) + 1)),
             "tre": phs.tre_series,
             "tsk": phs.tsk_series,
+            # Empty in sport mode — no defensible sweat series exists (see exercise.py).
             "swp": phs.swp_series,
             "sweat_cum": phs.sweat_cum_l_series,
+            "evap_coverage": phs.evap_coverage_series,
             "is_rest": phs.is_rest_minute,
         },
     )

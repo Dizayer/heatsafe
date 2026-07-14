@@ -39,13 +39,41 @@ def test_pa_cool_dry():
 
 def test_psk_s_35c():
     """
-    Saturated vapour pressure at Tsk=35°C — ISO 7933 / Malchaire formula.
-    Uses Antoine coefficients calibrated to mmHg then converted by 0.1333 kPa/mmHg.
-    These give ~7.5 kPa at 35°C (higher than standard Antoine ~5.6 kPa) but used
-    internally throughout the model for consistency.
+    Saturated vapour pressure at Tsk=35°C must be ~5.62 kPa.
+
+    Regression guard for the unit bug fixed in v1.1.0: the Antoine constant
+    18.956 yields hPa (mbar), so the conversion to kPa is x0.1.  The code
+    previously used x0.1333 — the torr->kPa factor — inflating every vapour
+    pressure by exp(18.956 - 18.6686) = 1.3332x (exactly the torr->hPa ratio).
     """
     p = _psk_s(35.0)
-    assert 7.0 < p < 8.5, f"Expected ISO 7933 formula ~7.5 kPa at 35°C, got {p}"
+    assert 5.5 < p < 5.75, f"Expected ~5.62 kPa at 35°C, got {p}"
+
+
+def test_psk_s_agrees_with_the_other_two_engines():
+    """
+    phs.py, iso_tre.py and _gagge_ji.py must agree on saturated vapour pressure.
+
+    They are three independent Antoine/Tetens forms in three unit systems, and a
+    single compute_phs() call uses more than one of them.  Any disagreement means
+    one engine's humidity is not the other's.  This is the invariant whose violation
+    hid the v1.1.0 unit bug.
+    """
+    from heatsafe.models._gagge_ji import p_sat_torr
+
+    def tetens_kpa(t: float) -> float:  # iso_tre.py convention
+        return 0.6105 * math.exp(17.27 * t / (t + 237.3))
+
+    for t in (25.0, 30.0, 35.0, 40.0, 45.0):
+        phs_kpa = _psk_s(t)
+        iso_kpa = tetens_kpa(t)
+        gagge_kpa = float(p_sat_torr(t)) * 0.1333224  # torr -> kPa
+        assert abs(phs_kpa - iso_kpa) / iso_kpa < 0.01, (
+            f"phs.py vs iso_tre.py disagree at {t}°C: {phs_kpa:.3f} vs {iso_kpa:.3f} kPa"
+        )
+        assert abs(phs_kpa - gagge_kpa) / gagge_kpa < 0.01, (
+            f"phs.py vs _gagge_ji.py disagree at {t}°C: {phs_kpa:.3f} vs {gagge_kpa:.3f} kPa"
+        )
 
 
 def test_tr_from_tg_no_wind():

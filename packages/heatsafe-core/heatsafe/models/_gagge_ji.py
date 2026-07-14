@@ -1,6 +1,24 @@
 """
 Gagge two-node thermoregulation model, Ji (2022) variant — vendored.
 
+SCOPE LIMIT — this model is calibrated for OLDER ADULTS
+-------------------------------------------------------
+Ji et al. (2022) re-fitted the thermoregulatory control equations of the Gagge
+two-node model to *older people*.  The re-fitted constants below are explicit
+about this: the skin-blood-flow limits are commented "min/max SBF for older
+people", and the vasodilation / vasoconstriction / sweating / shivering set
+points are "Neutral/trigger values ... in older people".  Relative to Gagge's
+original young-adult calibration, this variant has reduced vasodilation
+capacity (``c_dil`` 50 vs 120), a lower maximum skin blood flow
+(``max_skin_blood_flow`` 63 vs 90 L/(h*m2)) and attenuated sweating.
+
+Consequence: applied to a young, healthy or athletic population this model will
+tend to OVER-PREDICT heat strain, because it withholds the vasodilation and
+sweating capacity that a young person actually has.  Any use of this engine
+outside an older-adult population is an extrapolation beyond the range the
+model was fitted and validated on.  This limit is stated identically in
+``gagge.py`` and ``phs.py``.
+
 Why this file exists
 --------------------
 HeatSafe previously obtained this model from ``pythermalcomfort`` by calling
@@ -56,13 +74,48 @@ HeatSafe calls this model with scalar inputs only, so the ``numpy.vectorize``
 dispatch layer and the input/return dataclasses of the original wrapper are not
 reproduced; the physics loop is unchanged.
 
-Scientific reference
---------------------
-Ji L, Lim J, Laouadi A, Bhutta TS, Wang LL (2022). Evaluating Gagge's 2-node
-    model for older adults under hot and cold exposures. Building and
-    Environment, 222, 109385. DOI: 10.1016/j.buildenv.2022.109385
+Scientific references
+---------------------
+The "Ji, 2022" referred to throughout this file — the source of the older-adult
+thermoregulatory constants and of the main control equations — is:
+
+Ji L, Laouadi A, Wang L, Lacasse MA (2022). Development of a bioheat model for
+    older people under hot and cold exposures. Building Simulation,
+    15(10):1815-1829. DOI: 10.1007/s12273-022-0890-3
+    (This is the paper pythermalcomfort cites as [Ji2022] for the model
+    vendored here.)
+
+"Ji, 2021" — cited below for the neutral skin blood flow — is the companion
+paper on the same two-node bioheat model:
+
+Ji L, Laouadi A, Shu C, Wang L, Lacasse MA (2021). Evaluation and improvement
+    of the thermoregulatory system for the two-node bioheat model. Energy and
+    Buildings, 249, 111235. DOI: 10.1016/j.enbuild.2021.111235
+
+The underlying two-node model, and the passive-system constants (body tissue
+conductance, blood thermal capacity, the alfa skin-mass fraction correlation,
+the forced-convection coefficient, the clothing permeation efficiency):
+
 Gagge AP, Fobelets AP, Berglund LG (1986). A standard predictive index of human
     response to the thermal environment. ASHRAE Trans. 92(2B):709-731.
+    (No DOI; pre-dates DOI registration. Cited as [Gagge1986] by
+    pythermalcomfort.)
+
+The free-convection heat transfer coefficient:
+
+Gao S, Ooka R, Oh W (2019). Formulation of human body heat transfer coefficient
+    under various ambient temperature, air speed and direction based on
+    experiments and CFD. Building and Environment, 160, 106168.
+    DOI: 10.1016/j.buildenv.2019.106168
+
+The maximum skin wettedness values (0.85 non-acclimatised / 1.0 acclimatised)
+and the evaporative efficiency relation ``eff = 1 - 0.5 * w**2``:
+
+ISO 7933:2004. Ergonomics of the thermal environment — Analytical determination
+    and interpretation of heat stress using calculation of the predicted heat
+    strain (PHS). International Organization for Standardization.
+    (Editions are 1989, 2004 and 2023. HeatSafe follows the 2004 PHS model.
+    There is no ISO 7933:2009.)
 """
 
 from __future__ import annotations
@@ -75,7 +128,18 @@ __all__ = ["p_sat_torr", "two_nodes_gagge_ji_scalar"]
 
 
 def p_sat_torr(tdb: float) -> float:
-    """Saturation vapour pressure, [torr], from dry-bulb temperature [degC]."""
+    """Saturation vapour pressure, [torr], from dry-bulb temperature [degC].
+
+    Vendored verbatim from ``pythermalcomfort.utilities.p_sat_torr`` (MIT, see
+    module docstring).  Upstream, this is the Antoine-form saturation-pressure
+    correlation carried in Gagge's SET/two-node code and reproduced in the
+    ASHRAE 55 normative SET appendix; the constants (18.6686, 4030.183, 235.0)
+    are that correlation's, expressed in torr.
+
+    The two-node model needs vapour pressure in torr (mmHg) rather than kPa,
+    because the respiration and Lewis-relation terms below carry torr-based
+    coefficients (0.0023 * M * (44 - Pa); LR = 2.2 K/torr).
+    """
     return np.exp(18.6686 - 4030.183 / (tdb + 235.0))
 
 
@@ -99,29 +163,69 @@ def two_nodes_gagge_ji_scalar(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Run the Ji (2022) two-node model for scalar inputs.
 
+    SCOPE LIMIT: calibrated for OLDER ADULTS (Ji et al. 2022,
+    DOI 10.1007/s12273-022-0890-3).  The control constants below carry reduced
+    vasodilation and skin-blood-flow capacity relative to Gagge's young-adult
+    calibration, so applying this to a young or athletic population will tend
+    to over-predict heat strain.  See the module docstring.
+
+    Parameters
+    ----------
+    initial_skin_temp, initial_core_temp
+        Defaults (36.8 / 36.49 degC) are pythermalcomfort's, reproduced here
+        verbatim so the vendored engine stays bit-identical to the reference.
+        Note these initialise skin ABOVE core, which is physiologically
+        inverted (Gagge's original code starts t_skin=33.7, t_core=36.8) and
+        makes the core-to-skin conduction term negative for the first minutes
+        of the run.  Steady state is unaffected; the first ~90 minutes of the
+        transient are not.
+        NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+    acclimatized
+        Default True, following pythermalcomfort.  This raises w_max from 0.85
+        to 1.0 and the maximum regulatory sweating by 25%, i.e. it is the
+        LESS conservative of the two settings for a heat-safety tool.
+        NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
         ``(t_core, t_skin)`` — one value per simulated minute, in degC.
     """
-    # Initial variables as defined in the ASHRAE 55-2020
+    # Model initialisation. The 0.1 m/s floor on air speed is the two-node
+    # model's own guard against the forced/free convection correlations
+    # degenerating at still air. 58.2 W/m2 per met is the standard metabolic
+    # conversion (ASHRAE 55; ISO 8996). sbc is the Stefan-Boltzmann physical
+    # constant, not a value defined by any standard.
     air_speed = max(v, 0.1)
     met_factor = 58.2  # met conversion factor
     sbc = 0.000000056697  # Stefan-Boltzmann constant (W/m2K4)
 
-    # These values are taken from Ji, 2022
+    # Thermoregulatory driving coefficients, re-fitted for OLDER ADULTS by
+    # Ji et al. (2022), Building Simulation 15(10):1815-1829,
+    # DOI 10.1007/s12273-022-0890-3. Vendored verbatim from
+    # pythermalcomfort's _two_nodes_ji_optimized, which attributes them to the
+    # same paper. HeatSafe has not independently re-derived them from the
+    # paper's tables. (For contrast, Gagge's young-adult values are c_dil=120,
+    # c_str=0.5.)
     c_sw = 170  # driving coefficient for regulatory sweating
     c_dil = 50  # driving coefficient for vasodilation
     c_str = 0.75  # driving coefficient for vasoconstriction
     a_cof = 0.2  # coefficient in sweat rate
 
-    # Max and min values defined by Ji, 2022
+    # Max/min values for older adults, Ji et al. (2022). The reduced maximum
+    # skin blood flow (63, vs 90 L/(h*m2) in Gagge's young-adult model) is the
+    # core of the older-adult recalibration: less vasodilation capacity.
+    # NOTE on evap_sweating_reg_max and max_sweating_rate_factor: these two are
+    # NOT published values from Ji et al. (2022). pythermalcomfort's own comment
+    # (below) records that they came from private correspondence with
+    # Dr Laouadi, a co-author. Provenance: personal communication, unpublished.
     min_skin_blood_flow = 0.75  # min SBF for older people
     max_skin_blood_flow = 63  # max SBF for older people
     max_sweating_rate_factor = 0.9  # 90% sweating efficiency
     evap_sweating_reg_max = 400  # W/m2
 
-    # Other coefficients defined by Ji, 2022
+    # Attenuation / shivering coefficients for older adults, Ji et al. (2022),
+    # vendored verbatim from pythermalcomfort.
     c_de = 0.6  # attenuation coefficient of vasodilation
     c_ce = 0.5  # attenuation coefficient of vasoconstriction
     c_swe = 1  # sweat attenuation coefficient
@@ -130,8 +234,8 @@ def two_nodes_gagge_ji_scalar(
     cof_sc = 50  # added shivering coefficient
     cof_ss = 0.5  # added shivering coefficient
 
-    # Neutral/trigger values for different systems (in older people)
-    # Taken from Ji, 2022
+    # Neutral/trigger set points for the control systems, IN OLDER PEOPLE.
+    # Ji et al. (2022), vendored verbatim from pythermalcomfort.
     t_cr0_dil = 37.3  # vasodilation threshold
     t_sk0_cons = 33.25  # vasoconstriction threshold
     t_cr0_sw = 37  # core sweating threshold
@@ -139,6 +243,12 @@ def two_nodes_gagge_ji_scalar(
     t_cr0_sh = 36.7  # shivering threshold
 
     alfa = 0.1
+    # Neutral skin blood flow, L/(h*m2). pythermalcomfort attributes this to
+    # Ji et al. (2021), Energy and Buildings 249:111235,
+    # DOI 10.1016/j.enbuild.2021.111235 (the companion paper that develops the
+    # thermoregulatory system of this two-node bioheat model). 6.3 is also the
+    # neutral SBF carried by Gagge's original two-node model, i.e. Ji retained
+    # the value rather than re-fitting it.
     skin_blood_flow_neutral = 6.3  # as defined by Ji, 2021
 
     t_skin = initial_skin_temp
@@ -158,11 +268,27 @@ def two_nodes_gagge_ji_scalar(
     lr = 2.2 / pressure_in_atmospheres  # Lewis relation
     m = met * met_factor  # metabolic rate in W/m2
 
+    # Vapour permeation efficiency. i_cl = 0.45 for clothed skin is Gagge's
+    # (1986) SET value, carried unchanged by Ji.
     i_cl = 1.0  # permeation efficiency of water vapor naked skin
     if clo > 0:
         i_cl = 0.45  # permeation efficiency of water vapor through the clothing layer
 
-    # Set w_max and the max sweating rate, taken from emails with Dr Laouadi
+    # Maximum skin wettedness and maximum regulatory sweating.
+    #
+    # w_max = 0.85 (non-acclimatised) / 1.0 (acclimatised) are the maximum skin
+    # wettedness values of the ISO 7933:2004 PHS model, and are real.
+    #
+    # The rest of this block is NOT from a published source. pythermalcomfort's
+    # own comment records its provenance as private correspondence with
+    # Dr Laouadi ("taken from emails with Dr Laouadi"), a co-author of Ji et al.
+    # (2022). That covers evap_sweating_reg_max = 400 W/m2, the 1.25x
+    # acclimatisation uplift on it, and the 0.9 sweating-efficiency factor.
+    # Provenance: personal communication, unpublished. Not in Ji et al. (2022),
+    # and not an ISO 7933 value (ISO 7933:2004 sets SWmax in g/(m2*h), with a
+    # 1.25x acclimatisation factor of its own, which is a different quantity).
+    # The 0.68 divisor converts evaporative heat (W/m2) to sweat rate
+    # (g/(m2*h)) via the latent heat of vaporisation of sweat.
     w_max = 0.85
     if acclimatized:
         evap_sweating_reg_max = 1.25 * evap_sweating_reg_max
@@ -170,11 +296,18 @@ def two_nodes_gagge_ji_scalar(
     m_rsw_max = evap_sweating_reg_max / 0.68
     m_rsw_max = m_rsw_max * max_sweating_rate_factor
 
+    # DEAD BRANCH, retained verbatim from pythermalcomfort so this file stays a
+    # faithful vendoring. w_max has just been set to 0.85 or 1 above, both
+    # truthy, so this never executes and there is no w_max parameter for a
+    # caller to pass. It changes no output. Kept, not deleted, only because
+    # removing it would fork this file from its upstream.
     if not w_max:  # if the user did not pass a value of w_max
         # W_max should be fixed to either 0.85 or 1 (for acclimatized people)
         w_max = 1
 
-    # Heat transfer coefficients
+    # Heat transfer coefficients: starting guesses for the t_cl fixed-point
+    # iteration below, not physical constants. They are overwritten on the
+    # first pass of the loop.
     h_cc = 3  # initial value - convective heat transfer coefficient
     h_r = 4.7  # initial value - linearized radiative heat transfer coefficient
 
@@ -219,8 +352,16 @@ def two_nodes_gagge_ji_scalar(
         # Convective heat transfer coefficient based on clothing
         d_tcl_air = t_cl - tdb  # difference between clothing and air temperature
         if air_speed < 0.2:
-            # Free convection. Gao et al 2019: Formulation of human body heat
-            # transfer coefficient...
+            # Free convection. Gao S, Ooka R, Oh W (2019). Formulation of human
+            # body heat transfer coefficient under various ambient temperature,
+            # air speed and direction based on experiments and CFD. Building and
+            # Environment 160:106168. DOI: 10.1016/j.buildenv.2019.106168
+            # Vendored verbatim from pythermalcomfort. HeatSafe has not checked
+            # these two exponents against the paper; note the downward-flow
+            # exponent (0.41) exceeds the upward-flow one (0.16), which is the
+            # opposite of the usual buoyancy-driven ordering. Flagged as
+            # unverified rather than corrected, because correcting it would
+            # change physics and fork this file from its reference.
             if d_tcl_air > 0:
                 # Upward flow
                 h_cc = 2.5 * d_tcl_air**0.16
@@ -229,23 +370,31 @@ def two_nodes_gagge_ji_scalar(
                 h_cc = 2.5 * math.fabs(d_tcl_air) ** 0.41
         else:
             # Forced convection
-            # Original formula from SET code
+            # Original formula from SET code: Gagge, Fobelets & Berglund (1986),
+            # ASHRAE Trans. 92(2B):709-731.
             h_cc = 8.6 * air_speed**0.53
 
         q_sensible = (t_skin - t_op) / (r_a + r_clo)  # total sensible heat loss, W
 
-        # respiration
+        # Respiration. Both coefficients are Fanger's respiratory heat-loss
+        # terms as carried into Gagge's two-node/SET code (Gagge, Fobelets &
+        # Berglund 1986); vapor_pressure is in torr, which is what the 44.0
+        # constant assumes.
         q_res = (
             0.0023 * m * (44.0 - vapor_pressure)
         )  # latent heat loss due to respiration
         c_res = 0.0014 * m * (34.0 - tdb)  # sensible convective heat loss respiration
 
         # hf_cs rate of energy transport between core and skin, W
+        # 5.28 and 1.163 are Gagge, Fobelets & Berglund (1986) passive-system
+        # constants, unchanged by Ji (only the control system was re-fitted).
         # 5.28 is the average body tissue conductance in W/(m2 C)
         # 1.163 is the thermal capacity of blood in Wh/(L C)
         hf_cs = (t_core - t_skin) * (5.28 + 1.163 * m_bl)
         s_core = m - hf_cs - q_res - c_res - wme  # rate of energy storage in the core
         s_skin = hf_cs - q_sensible - e_skin  # rate of energy storage in the skin
+        # 0.97 Wh/(kg C) is the mean specific heat of body tissue (Gagge,
+        # Fobelets & Berglund 1986).
         tc_sk = 0.97 * alfa * body_weight  # thermal capacity skin
         tc_cr = 0.97 * (1 - alfa) * body_weight  # thermal capacity core
         d_t_sk = (s_skin * body_surface_area) / (
@@ -275,7 +424,9 @@ def two_nodes_gagge_ji_scalar(
         t_sk_sw = max(0, t_skin - t_sk0_sw)
         t_cr_sw = max(0, t_core - t_cr0_sw)
 
-        # Update alfa (for next cycle)
+        # Update alfa (for next cycle) — fraction of body mass in the skin
+        # compartment as a function of skin blood flow. Gagge, Fobelets &
+        # Berglund (1986) correlation, unchanged by Ji.
         alfa = 0.0417737 + 0.7451832 / (m_bl + 0.5854417)
 
         # Sweat rate (SWR) - accounting for the metabolic rate
@@ -313,11 +464,15 @@ def two_nodes_gagge_ji_scalar(
             wettedness_dif + (1 - wettedness_dif) * p_rsw
         )  # skin wetness (between 0.06 and 1)
 
-        # Calculate skin wettedness, by taking the ISO PHS evaporation efficiency
-        # formula: eff = 1 - 0.5 * w**2
+        # Calculate skin wettedness, by taking the ISO 7933:2004 PHS evaporation
+        # efficiency formula: eff = 1 - 0.5 * w**2
+        # (ISO 7933 editions are 1989, 2004 and 2023; there is no 2009 edition.
+        # The 2004 PHS model is the one HeatSafe follows.) The closed form below
+        # is the inversion of wp = w / eff for w.
         w = (math.sqrt(2 * wp**2 + 1) - 1) / wp
 
-        # Limit w
+        # Limit w to w_max (0.85 non-acclimatised / 1.0 acclimatised —
+        # ISO 7933:2004 PHS)
         w = min(w, w_max)
 
         # Recalculate evaporative sweat heat
