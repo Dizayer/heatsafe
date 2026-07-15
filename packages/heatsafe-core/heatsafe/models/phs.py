@@ -58,7 +58,9 @@ for these modes, which are not the low-wind indoor case worker mode exists for.
 
 HeatSafe's own choices in this file (no source; unvalidated):
     * _REST_MET = 1.2 MET for rest segments
-    * _DEHYDRATION_THRESHOLDS (all three tiers, all three acclimatation states)
+    * _DEHYDRATION_THRESHOLDS — the 4 % and 6 % steps of the single dehydration ladder
+      (the 2 % low→moderate anchor follows Sawka et al. 2007; the acclimatisation-graded
+      tiers the RegulHeat predecessor used were unsourced and have been dropped)
     * the "non-acclimatised + sweat-limited ⇒ escalate risk one tier" rule
     * fluid intake = 80% of sweat loss
     * the three-tier PRESENTATION of the Tre thresholds in _MODE_CONFIG (the rung
@@ -199,31 +201,32 @@ def _hr(tsk: float, tr: float) -> float:
     t_mean_k = 273.15 + 0.5 * (tsk + tr)
     return 4.0 * _EPS_CL * _AR_ADU * _SIGMA * t_mean_k ** 3
 
-# Dehydration risk thresholds (% body weight loss → low/moderate/high/critical).
-# HeatSafe's OWN table — all nine numbers, and the whole idea of grading them by
-# acclimatation state.  NOT from Sawka et al. (2007) (ACSM Position Stand, "Exercise
-# and Fluid Replacement", Med Sci Sports Exerc 39(2):377-390, DOI
-# 10.1249/mss.0b013e31802ca597), which the RegulHeat predecessor cited here: that
-# paper is a narrative position stand and contains NO dehydration-threshold table,
-# no acclimatation-graded limits and no risk tiers at all.  NOT from Armstrong &
-# Maresh (1991) ("The induction and decay of heat acclimatisation in trained
-# athletes", Sports Med 12(5):302-312, DOI 10.2165/00007256-199112050-00003)
-# either: that review is about the time course of acclimatisation (including the
-# plasma-volume expansion that motivated the ordering below), and publishes no
-# body-mass-loss risk thresholds.
-# Chosen because the tiers had to be ordered somehow and the acclimatisation
-# literature makes the DIRECTION defensible (acclimatised people expand plasma
-# volume and conserve sodium, so they tolerate a given % loss better than
-# unacclimatised people); the specific cut-offs are judgement calls.  The ordering
-# is the sourced part; the numbers are not.  Unvalidated.
-#   Non-acclimatized: lower plasma volume, poor renal conservation → stricter
-#   Partial: reference thresholds
-#   Full: expanded plasma volume → tolerates higher loss
-_DEHYDRATION_THRESHOLDS = {
-    "non":     (0.8, 1.5, 2.5),
-    "partial": (1.0, 2.0, 3.0),
-    "full":    (1.5, 2.5, 3.5),
-}
+# Dehydration risk thresholds (% body-mass loss → low/moderate/high/critical).
+#
+# A SINGLE ladder, applied to every acclimatisation state, anchored to the two
+# body-mass-loss landmarks the ACSM position stand actually states:
+#   Sawka MN, Burke LM, Eichner ER, Maughan RJ, Montain SJ, Stachenfeld NS (2007).
+#   "American College of Sports Medicine position stand. Exercise and fluid
+#   replacement." Med Sci Sports Exerc 39(2):377-390. DOI 10.1249/mss.0b013e31802ca597
+# Sawka et al. report that performance and thermoregulation are impaired once
+# body-water loss exceeds ~2 % of body mass, and that losses beyond ~5 % become a
+# serious health concern.  The tiers below take those two figures as the low→moderate
+# (2 %) and the entry to the top of the scale (~6 %, one step past the ~5 % concern
+# line), with a 4 % midpoint:
+#     low < 2 %   moderate 2–4 %   high 4–6 %   critical > 6 %
+#
+# WHAT CHANGED, AND WHY.  The previous table graded these cut-offs by acclimatisation
+# state (non 0.8/1.5/2.5, partial 1.0/2.0/3.0, full 1.5/2.5/3.5) — nine numbers, all
+# HeatSafe's own.  That grading was UNSOURCED: neither Sawka et al. (2007) nor Armstrong
+# & Maresh (1991) publishes acclimatisation-graded body-mass-loss risk thresholds (the
+# former has no threshold table at all; the latter is about the time course of
+# acclimatisation).  The direction was defensible but the specific numbers were
+# invented, so the grading is dropped and one sourced ladder is used for all states.
+# The non-acclimatised person is still treated more strictly, but through the sourced
+# sweat-saturation escalation rule below, not through invented threshold offsets.
+# The ~2 % anchor is Sawka's; the 4 % and 6 % steps remain HeatSafe's reading of "beyond
+# ~5 % is a serious concern" and are not themselves individually validated cut-offs.
+_DEHYDRATION_THRESHOLDS = (2.0, 4.0, 6.0)
 
 # ---------------------------------------------------------------------------
 # Mode-specific configuration
@@ -904,15 +907,13 @@ def compute_phs(
     sw_limited = sw_limited or iso_diag.get("sw_limited", False)
 
     # Dehydration risk from total sweat volume vs body mass.
-    # Thresholds are HeatSafe's own (see _DEHYDRATION_THRESHOLDS): neither Sawka et al.
-    # (2007) nor Armstrong & Maresh (1991), cited here by the RegulHeat predecessor,
-    # publishes a body-mass-loss risk table.  For reference, ISO 7933:2004's own water-
-    # loss criteria are much coarser and much higher: Dmax95 = 5% and Dmax50 = 7.5% of
-    # body mass, used as exposure-time limits rather than as graded risk tiers.
+    # One sourced ladder (see _DEHYDRATION_THRESHOLDS), anchored to Sawka et al. (2007)'s
+    # ~2 % impairment landmark and applied to every acclimatisation state — the previous
+    # acclimatisation-graded cut-offs were unsourced and have been dropped.  For reference,
+    # ISO 7933:2004's own water-loss criteria are coarser and higher still: Dmax95 = 5% and
+    # Dmax50 = 7.5% of body mass, used as exposure-time limits rather than graded risk tiers.
     bw_loss_pct = (total_sw_vol_l / weight_kg) * 100.0
-    t_low, t_mod, t_high = _DEHYDRATION_THRESHOLDS.get(
-        acclimatation, _DEHYDRATION_THRESHOLDS["partial"]
-    )
+    t_low, t_mod, t_high = _DEHYDRATION_THRESHOLDS
     if bw_loss_pct < t_low:
         dehydration_risk = "low"
     elif bw_loss_pct < t_mod:

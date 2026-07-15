@@ -131,7 +131,6 @@ def assess_dict(payload: dict[str, Any]) -> dict[str, Any]:
         age=int(p.get("age", 35)),
         sex=p.get("sex", "male"),
         acclimatation=p.get("acclimatation", "non"),
-        precipitation=float(p.get("precipitation", 0.0)),
         cooling_power_w=float(p.get("cooling_power_w", 0.0)),
         precooling=bool(p.get("precooling", False)),
         segments=segments,

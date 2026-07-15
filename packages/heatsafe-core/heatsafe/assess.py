@@ -12,7 +12,7 @@ activity → the mode-appropriate thermoregulatory engine:
 It returns an :class:`Assessment` with a ``to_dict()`` for JSON serialisation,
 including per-mode honesty/envelope metadata that the UI surfaces.
 
-Beyond the core engines, ``assess()`` applies four *screening-grade* modelling
+Beyond the core engines, ``assess()`` applies a few *screening-grade* modelling
 layers as documented post-engine adjustments (the validated engines themselves
 are left untouched so they remain independently citable):
 
@@ -21,9 +21,6 @@ are left untouched so they remain independently citable):
   * **Active cooling** — a continuous heat sink (ice vest / cooling garment /
     cold-fluid ingestion) reduces the modelled heat load; **pre-cooling** lowers
     the early core-temperature trajectory with an exponential wash-out.
-  * **Precipitation** — external rain water supplies part of the required
-    evaporation, reducing predicted sweat / dehydration (never core temperature —
-    a deliberately conservative choice).
 
 Each layer is bounded, conservative, and recorded in docs/SCIENCE_LOG.md §10.
 """
@@ -44,7 +41,6 @@ from .models.exercise import (
     sport_thermal_strain,
 )
 from .models.phs import (
-    _DEHYDRATION_THRESHOLDS,
     PHSResult,
     Segment,
     _tr_from_tg,
@@ -100,7 +96,7 @@ ENVELOPE: dict[str, dict] = {
             "Not reliable near the 39.5–40 °C exertional-heat-stroke threshold.",
             "No fluid-loss figure is reported — sweat rate is not predictable to individual "
             "precision from environmental inputs. See docs/SCIENCE_LOG.md §16.",
-            "Cooling and precipitation inputs are coarse screening layers, not validated corrections.",
+            "Cooling inputs are coarse screening layers, not validated corrections.",
         ],
     },
 }
@@ -160,7 +156,7 @@ class Assessment:
     timeline: dict = field(default_factory=dict)
     # Per-mode core-temperature prediction uncertainty (°C) for the chart band.
     tre_uncertainty: float = 0.0
-    # Applied screening interventions (cooling / pre-cooling / rain).
+    # Applied screening interventions (cooling / pre-cooling).
     interventions: dict = field(default_factory=dict)
     # True when the inputs fall outside the mode's validated envelope — the
     # 'validated' badge must be downgraded and the notes surfaced in the UI.
@@ -367,57 +363,6 @@ def _apply_precooling(phs: PHSResult) -> None:
     _reeval_core(phs)
 
 
-def _rain_evap_fraction(precip_mm_h: float) -> float:
-    """Fraction of required sweat evaporation that external rain water can supply.
-
-    Rain wets skin and clothing, so evaporative cooling need not all come from
-    sweat — reducing body-water loss. Conservative, bounded screening values
-    (light / moderate / heavy rain). HeatSafe deliberately does **not** credit
-    rain with lowering predicted core temperature.
-    """
-    if precip_mm_h <= 0.0:
-        return 0.0
-    if precip_mm_h < 2.5:   # light
-        return 0.15
-    if precip_mm_h < 7.6:   # moderate
-        return 0.30
-    return 0.45             # heavy
-
-
-def _apply_precipitation(phs: PHSResult, precip_mm_h: float,
-                         acclimatation: str, weight_kg: float) -> float:
-    """Reduce predicted sweat / dehydration for the external-water contribution.
-
-    Returns the applied fraction (0 if no rain).
-
-    No-op in modes that report no hydration figure (sport): there is nothing to reduce,
-    and rain must not be allowed to manufacture one.
-    """
-    frac = _rain_evap_fraction(precip_mm_h)
-    if frac <= 0.0 or not phs.hydration_supported:
-        return 0.0
-    keep = 1.0 - frac
-    phs.total_sw_vol_l = round(phs.total_sw_vol_l * keep, 2)
-    phs.sw_vol_lh = round(phs.sw_vol_lh * keep, 2)
-    phs.swp_wm2 = round(phs.swp_wm2 * keep, 1)
-    phs.swp_series = [round(v * keep, 1) for v in phs.swp_series]
-    phs.fluid_intake_l = round(phs.total_sw_vol_l * 0.8, 2)
-    phs.sweat_cum_l_series = [round(v * keep, 4) for v in phs.sweat_cum_l_series]
-    bw = (phs.total_sw_vol_l / weight_kg) * 100.0
-    t_low, t_mod, t_high = _DEHYDRATION_THRESHOLDS.get(
-        acclimatation, _DEHYDRATION_THRESHOLDS["partial"]
-    )
-    level = ("low" if bw < t_low else "moderate" if bw < t_mod
-             else "high" if bw < t_high else "critical")
-    # Rain lowers body-water loss, but it does NOT undo sweat-gland saturation — so
-    # re-apply the engine's non-acclimatized impaired-cooling escalation (finding #2).
-    if phs.sw_limited and acclimatation == "non":
-        order = ["low", "moderate", "high", "critical"]
-        level = order[min(order.index(level) + 1, len(order) - 1)]
-    phs.dehydration_risk = level
-    return frac
-
-
 # Integrated-verdict severity scale, aligned with the 5-level risk colours.
 _SEV_NAMES = ["GREEN", "YELLOW", "ORANGE", "RED", "BLACK"]
 _SEV_LABELS = ["Low", "Moderate", "High", "Very High", "Extreme"]
@@ -605,7 +550,6 @@ def assess(
     sex: str = "male",
     acclimatation: str = "non",
     segments: Optional[list[Segment]] = None,
-    precipitation: float = 0.0,
     cooling_power_w: float = 0.0,
     precooling: bool = False,
 ) -> Assessment:
@@ -622,7 +566,6 @@ def assess(
         ``va`` when not given.
 
     Optional screening layers:
-      * ``precipitation`` — rain rate (mm/h); reduces predicted sweat/dehydration.
       * ``cooling_power_w`` — continuous heat extraction from cooling gear (W).
       * ``precooling`` — pre-exercise cooling (lowers the early Tre trajectory).
       * ``icl_override`` / ``wbgt_addon_override`` — measured/custom clothing.
@@ -703,9 +646,8 @@ def assess(
         _apply_precooling(phs)
         if tsi is not None:
             tsi = sport_thermal_strain(phs)
-    rain_fraction = _apply_precipitation(phs, precipitation, acclimatation, weight_kg)
 
-    # Duration-limited exposure timeline (after cooling / pre-cooling / rain).
+    # Duration-limited exposure timeline (after cooling / pre-cooling).
     total_duration = sum(s.duration_min for s in segments) if segments else duration_min
     timeline = _compute_timeline(phs, weight_kg, acclimatation, total_duration, mode)
 
@@ -755,8 +697,6 @@ def assess(
         "cooling_wm2": round(cooling_wm2, 1) if cooling_wm2 else 0.0,
         "precooling": bool(precooling),
         "precool_delta_c": _PRECOOL_DELTA_C if precooling else 0.0,
-        "precipitation_mm_h": round(precipitation, 1) if precipitation else 0.0,
-        "rain_sweat_reduction_pct": round(rain_fraction * 100.0) if rain_fraction else 0,
     }
 
     return Assessment(
@@ -767,7 +707,6 @@ def assess(
             "ta": ta, "rh": rh, "va": va, "solar": solar,
             "outdoor": outdoor, "duration_min": total_duration,
             "acclimatation": acclimatation,
-            "precipitation": round(precipitation, 1),
         },
         wbgt=wbgt,
         wbgt_effective=wbgt_effective,

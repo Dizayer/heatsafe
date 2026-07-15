@@ -70,13 +70,6 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
   const chips: string[] = [];
   if (iv.precooling) chips.push(`Pre-cooling −${u.dTemp(iv.precool_delta_c).toFixed(1)}${u.tempU}`);
   if (iv.cooling_power_w) chips.push(`Active cooling ${iv.cooling_power_w} W`);
-  // Rain reduces predicted body-water loss only where that is modelled. In sport mode the
-  // reduction is 0 by construction, so name the rain without claiming a sweat saving.
-  if (iv.precipitation_mm_h) {
-    chips.push(iv.rain_sweat_reduction_pct > 0
-      ? `Rain −${iv.rain_sweat_reduction_pct}% sweat`
-      : `Rain ${iv.precipitation_mm_h} mm/h`);
-  }
 
   const dlimText = tl.reached_limit
     ? `${tl.dlim_min} min`
@@ -164,6 +157,8 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
             ? `over the action threshold by ${u.dTemp(Math.abs(a.risk.margin)).toFixed(1)}${u.tempU}`
             : `${u.dTemp(a.risk.margin).toFixed(1)}${u.tempU} margin`} vs the <b>{a.risk.basis}</b>
           {a.clothing.wbgt_addon > 0 && <> (incl. +{u.dTemp(a.clothing.wbgt_addon).toFixed(1)}{u.tempU} clothing, ISO 7243 Annex D)</>}.
+          {' '}The action threshold is from the cited standard/protocol; the graduated colour bands
+          around it are HeatSafe's own presentation choice, not a validated risk stratification.
         </div>
       </div>
 
@@ -227,7 +222,7 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
           tip="Highest predicted core (rectal-proxy) temperature. 42 °C is the model-validity ceiling, not a clinical limit." />
         <Tile k="Final core temp" v={u.fmtTemp(p.tre_final, 1)} u={u.tempU} />
         <Tile k="Evaporative cooling" v={p.evap_coverage_pct.toFixed(0)} u="%"
-          tip="Share of the heat you must shed that the air can physically absorb. Below 100% the surplus accumulates as body heat, and the sweat that cannot evaporate drips off — water lost for no cooling." />
+          tip="Share of the heat you must shed that the air can physically absorb. Below 100% the surplus accumulates as body heat, and the sweat that cannot evaporate drips off — water lost for no cooling. This is a derived indicator (Emax/Ereq), not a validated risk index." />
         {beta && a.thermal_strain_index !== null && (
           <Tile k="Thermal strain (0–10)" v={a.thermal_strain_index.toFixed(1)}
             tip="Core-temperature strain index. The heart-rate term of Moran's PSI is omitted — HeatSafe has no HR input." />

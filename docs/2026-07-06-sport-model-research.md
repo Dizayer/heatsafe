@@ -5,6 +5,14 @@
 **To:** HeatSafe maintainers · **From:** Lead Scientist · **Date:** 2026-07-06
 **Re:** Should we build a sport core-temperature (rectal) prediction mode now, and on what engine?
 
+> **Citation verification (added 2026-07-15, see `docs/VALIDATION.md`).** The JOS-3 accuracy figures
+> below (bias −0.18 ± 0.29 °C, 27/29 within ±0.5 °C, LoA −0.74/+0.39), labelled "sport threshold
+> paper", are **Oyama T, Fujii M, Nakajima K, Takakura J, Hijioka Y (2023),** *Temperature (Austin)*
+> 11(1):92–106, [DOI 10.1080/23328940.2023.2210477](https://doi.org/10.1080/23328940.2023.2210477)
+> (PMID 38577294) — verified real via PubMed. **The "Joshi 2024" citation used below for the
+> JOS-3-beats-Gagge claim carries no DOI and could not be verified** (it may be a non-PubMed
+> building-science paper); give it a resolvable DOI or drop it before relying on it in the article.
+
 ---
 
 ## 1. Headline recommendation: **CONDITIONAL GO**

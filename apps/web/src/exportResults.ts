@@ -49,7 +49,6 @@ export function exportCsv(a: Assessment) {
   const iv = a.interventions;
   if (iv.cooling_power_w) lines.push(`# cooling_power_w,${iv.cooling_power_w}`);
   if (iv.precooling) lines.push('# precooling,true');
-  if (iv.precipitation_mm_h) lines.push(`# precipitation_mm_h,${iv.precipitation_mm_h}`);
   lines.push('');
   lines.push('minute,core_temp_c,skin_temp_c,evap_coverage_pct,sweat_wm2,sweat_cumulative_l,is_rest');
   const s = a.series;

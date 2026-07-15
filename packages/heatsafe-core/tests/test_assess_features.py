@@ -1,8 +1,6 @@
 """Tests for the screening layers added to assess(): exposure timeline / Dlim,
-active cooling, pre-cooling, precipitation, and clothing/globe overrides.
+active cooling, pre-cooling, and clothing/globe overrides.
 """
-
-import pytest
 
 from heatsafe.assess import assess
 
@@ -150,50 +148,6 @@ def test_cooling_fully_credited_for_cycling():
     assert cooled.phs["tre_max"] < base.phs["tre_max"]
 
 
-def test_rain_keeps_nonacc_saturation_bump():
-    # Review finding #2: rain must not silently drop the non-acclimatized
-    # sweat-saturation escalation (only genuine water-loss crossings may lower risk).
-    dry = assess(mode="sedentary", ta=34, rh=45, va=0.4, duration_min=60,
-                 activity="Light domestic", intensity="moderate", solar=0, outdoor=False,
-                 weight_kg=62, height_cm=165, sex="female", age=58, acclimatation="non")
-    wet = assess(mode="sedentary", ta=34, rh=45, va=0.4, duration_min=60,
-                 activity="Light domestic", intensity="moderate", solar=0, outdoor=False,
-                 weight_kg=62, height_cm=165, sex="female", age=58, acclimatation="non",
-                 precipitation=1.0)
-    order = ["low", "moderate", "high", "critical"]
-    if dry.phs["sw_exceeds_max"]:
-        # rain may lower risk only by a real threshold crossing, never by dropping the bump
-        assert order.index(wet.phs["dehydration_risk"]) >= order.index(dry.phs["dehydration_risk"]) - 1
-
-
-# ----------------------------------------------------------------- precipitation
-def test_rain_reduces_sweat_and_fluid_not_core():
-    # Long shift so cumulative sweat clearly exceeds the ACSM 2 % body-mass deficit and the
-    # fluid-replacement figure is positive (and therefore rain-responsive).
-    dry = _hard_worker(duration_min=480)
-    wet = _hard_worker(duration_min=480, precipitation=5.0)  # moderate rain → 30%
-    assert wet.phs["total_sw_vol_l"] < dry.phs["total_sw_vol_l"]
-    assert dry.phs["fluid_intake_l"] > 0  # guard: the scenario needs replacement at all
-    assert wet.phs["fluid_intake_l"] < dry.phs["fluid_intake_l"]
-    assert wet.interventions["rain_sweat_reduction_pct"] == 30
-    # Conservative: rain must NOT lower predicted core temperature
-    assert wet.phs["tre_max"] == pytest.approx(dry.phs["tre_max"], abs=1e-6)
-
-
-def test_rain_is_a_noop_in_sport_mode():
-    """Rain must not manufacture a hydration figure where the model reports none."""
-    dry = _hard_sport()
-    wet = _hard_sport(precipitation=5.0)
-    assert wet.phs["total_sw_vol_l"] is None
-    assert wet.interventions["rain_sweat_reduction_pct"] == 0
-    assert wet.phs["tre_max"] == pytest.approx(dry.phs["tre_max"], abs=1e-6)
-
-
-def test_no_rain_no_reduction():
-    a = _hard_sport(precipitation=0.0)
-    assert a.interventions["rain_sweat_reduction_pct"] == 0
-
-
 # ----------------------------------------------------------------- overrides
 def test_clothing_and_globe_overrides():
     a = assess(mode="worker", ta=35, rh=50, va=0.5, duration_min=60,
@@ -267,7 +221,7 @@ def test_uncertainty_band_only_where_sourced():
 
 def test_to_dict_json_serialisable():
     import json
-    a = _hard_sport(precipitation=3.0, cooling_power_w=100, precooling=True)
+    a = _hard_sport(cooling_power_w=100, precooling=True)
     json.dumps(a.to_dict())  # must not raise
 
 

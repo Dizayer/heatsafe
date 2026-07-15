@@ -104,13 +104,20 @@ _MIN_SPEED = 0.13         # MIN_SPEED  (m/s)
 _CONVERGENCE = 0.02       # CONVERGENCE (K)
 _MAX_ITER = 500           # MAX_ITER
 
-# HeatSafe's own default cosine of the solar zenith angle (~40° zenith), used only for
-# MANUAL solar entry when no sun position is known.  NOT from ISO 7243, ISO 7726 or
-# Liljegren, none of which defines a default sun position — Liljegren takes cza as a
-# required input computed from date/time/latitude/longitude.  Chosen because it represents
-# a moderately high clear-day sun and keeps manual entry to a single "solar W/m²" number.
-# It is LOAD-BEARING for both sensors: cza drives the direct-beam projection (1/(2·cza) on
-# the globe, tan(Z)/π on the wick).  Unvalidated.
+# HeatSafe's own default cosine of the solar zenith angle (~40° zenith).  THIS IS THE
+# MANUAL-ENTRY FALLBACK ONLY.  Whenever the sun position is actually known it is used
+# instead: the geolocation/weather path computes a REAL solar zenith from the location's
+# date/time/latitude/longitude via models/solar.py `cos_zenith`, and weather/api.py packs
+# it into every hour as `solar_zenith`.  That value flows through the browser → assess() →
+# compute_wbgt_outdoor(solar_zenith=…) → `cza`, so this constant is reached ONLY when a
+# user types a bare "solar W/m²" with no location and no measured sun angle.
+#
+# NOT from ISO 7243, ISO 7726 or Liljegren, none of which defines a default sun position —
+# Liljegren takes cza as a required input computed from date/time/latitude/longitude.
+# Chosen because it represents a moderately high clear-day sun and keeps manual entry to a
+# single "solar W/m²" number.  It is LOAD-BEARING for both sensors: cza drives the
+# direct-beam projection (1/(2·cza) on the globe, tan(Z)/π on the wick).  Unvalidated, and
+# only ever a screening fallback for the no-sun-position case.
 #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 _DEFAULT_CZA = 0.77
 

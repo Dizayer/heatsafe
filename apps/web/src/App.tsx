@@ -58,7 +58,7 @@ const REFS: [string, string][] = [
   // was fabricated, and the module that carried it has been deleted.
   ['Sawka et al. (2007)', 'ACSM position stand · pre/post weigh-in protocol'],
   ['Baker (2017, 2019)', 'Between-athlete sweat-rate variability (~2× at matched conditions)'],
-  ['Cramer & Jay (2019)', 'Partitional calorimetry · cooling & rain layers'],
+  ['Cramer & Jay (2019)', 'Partitional calorimetry · active-cooling layer'],
   ['Ross et al. (2013)', 'Pre-cooling effect size'],
 ];
 

@@ -36,7 +36,6 @@ export interface AssessRequest {
   acclimatation: 'non' | 'partial' | 'full';
   segments?: ScheduleSegment[];
   // Screening intervention layers
-  precipitation?: number;    // rain rate (mm/h)
   cooling_power_w?: number;  // continuous cooling gear power (W)
   precooling?: boolean;      // pre-exercise cooling
 }
@@ -52,7 +51,6 @@ export interface Timeline {
 export interface Interventions {
   cooling_power_w: number; cooling_wm2: number;
   precooling: boolean; precool_delta_c: number;
-  precipitation_mm_h: number; rain_sweat_reduction_pct: number;
 }
 
 export interface Assessment {

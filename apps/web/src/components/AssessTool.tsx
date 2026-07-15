@@ -88,7 +88,6 @@ interface Form {
   useSchedule: boolean;
   segments: ScheduleSegment[];
   // Interventions
-  precipitation: number;   // rain rate (mm/h)
   cooling: boolean; cooling_power_w: number;
   precooling: boolean;
   // Expert / measured inputs
@@ -131,7 +130,7 @@ const DEFAULT: Form = {
   duration_min: 60,
   customEffort: false, watts_custom: 900,
   useSchedule: false, segments: DEFAULT_SCHEDULE,
-  precipitation: 0, cooling: false, cooling_power_w: 120, precooling: false,
+  cooling: false, cooling_power_w: 120, precooling: false,
   expertGlobe: false, tg_override: 35, customClothing: false, icl_override: 0.5, wbgt_addon_override: 1.0,
 };
 
@@ -196,7 +195,6 @@ export function AssessTool() {
         clothing_key: f.clothing_key, weight_kg: f.weight_kg,
         height_cm: f.height_cm, age: f.age, sex: f.sex, acclimatation: f.acclimatation,
         segments: useSched ? f.segments : undefined,
-        precipitation: f.precipitation,
         cooling_power_w: f.cooling ? f.cooling_power_w : 0,
         precooling: f.precooling,
         tg_override: f.expertGlobe ? f.tg_override : undefined,
@@ -300,7 +298,6 @@ export function AssessTool() {
       setForm((f) => ({
         ...f, ta: Math.round(w.ta), rh: Math.round(w.rh), solar: Math.round(w.solar), outdoor: true,
         solar_zenith: w.solar_zenith,
-        precipitation: Math.round((w.precipitation ?? 0) * 10) / 10,
         ...(f.mode === 'sport' ? { ambient_wind: wind } : { va: wind }),
       }));
       const hh = String(w.hour).padStart(2, '0');
@@ -475,13 +472,6 @@ export function AssessTool() {
             </div>
           </label>
           {form.outdoor && <Slider label="Solar" v={form.solar} min={0} max={1200} step={20} unit="W/m²" on={(v) => set('solar', v)} />}
-          <Slider label="Rain" v={form.precipitation} min={0} max={30} step={0.5} unit="mm/h" on={(v) => set('precipitation', v)} />
-          {form.precipitation > 0 && (
-            <p style={{ fontSize: 11.5, color: 'var(--ink-3)', margin: '-8px 0 12px', lineHeight: 1.4 }}>
-              Rain wets skin/clothing → part of your evaporative cooling comes from rain, not sweat
-              (lowers dehydration). Conservatively not credited against core temperature.
-            </p>
-          )}
         </Group>
 
         <Group title="Person & clothing">
