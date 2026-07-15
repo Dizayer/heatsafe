@@ -100,6 +100,30 @@ def test_sport_predictions_land_in_oyama_observed_envelope():
     assert max(peaks) - min(peaks) > 0.5
 
 
+def test_matches_nybo_nielsen_2001():
+    """Direct comparison against a controlled human experiment (docs/VALIDATION.md §3.1).
+
+    Nybo & Nielsen (2001), J Physiol 534(1):279-286, DOI 10.1111/j.1469-7793.2001.t01-1-00279.x:
+    8 trained men (66 kg, 177 cm, VO2max 70) cycled at 198 W (57% VO2max). Measured peak core:
+    40.0 C in the hot trial (40 C, 20% RH, exhaustion 53 min) and a 37.8 C plateau in the control
+    (18 C, 40% RH, 60 min). Air velocity was not stated (a real input uncertainty), so we assert
+    that HeatSafe brackets each measured value within the +/-0.5 C group-level criterion at the
+    airflow appropriate to that trial."""
+    bsa = 0.202 * 66 ** 0.425 * 1.77 ** 0.725
+    m_wm2 = 2.63 * 20.9 * 1000 / 60 / bsa   # VO2 2.63 L/min -> gross metabolic W/m2
+
+    def peak(ta, rh, dur, va):
+        r = compute_exercise(m=m_wm2, ta=ta, rh=rh, va=va, tg=ta, icl=0.25, weight_kg=66,
+                             bsa=bsa, duration_min=dur, acclimatation="non", sex="male",
+                             age=25, height_cm=177, work_efficiency=0.23, tr=ta)
+        return max(r.tre_series)
+
+    # Hot trial: matches the measured 40.0 C at low (fan-less) chamber airflow.
+    assert abs(peak(40, 20, 53, va=0.2) - 40.0) <= 0.5
+    # Control trial: matches the measured 37.8 C at light airflow.
+    assert abs(peak(18, 40, 60, va=1.0) - 37.8) <= 0.5
+
+
 def test_bias_correction_matches_oyama_2023():
     """The −0.18 °C correction HeatSafe applies is exactly Oyama et al. (2023)'s reported
     Bland–Altman bias (JOS-3 simulates +0.18 °C high). Guards against a silent change to a

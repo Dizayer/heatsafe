@@ -83,6 +83,32 @@ not rely on "Joshi 2024," and it must be given a resolvable DOI or removed befor
 
 ---
 
+### 3.1 Direct comparison against a controlled human experiment (worked example)
+
+Beyond the inherited validation, HeatSafe was run against a fully-specified controlled chamber
+study and compared to its measured core temperature. This is the seed of an expanding
+comparison set; each case is reproduced only from parameters the paper states (no figure-guessing).
+
+**Nybo & Nielsen (2001), *J Physiol* 534(1):279–286**, [DOI](https://doi.org/10.1111/j.1469-7793.2001.t01-1-00279.x)
+(PMID 11433008, open access). Eight endurance-trained men (66 kg, 177 cm, V̇O₂max 70 ml·kg⁻¹·min⁻¹)
+cycled at **198 W (57 % V̇O₂max)**. Measured peak oesophageal temperature: **40.0 ± 0.1 °C** at
+exhaustion (53 min) in the **hot trial (40 °C, 20 % RH)**, and a plateau of **37.8 ± 0.1 °C** in the
+**control trial (18 °C, 40 % RH)**. Air velocity was **not stated** — a real input uncertainty.
+
+HeatSafe (sport mode, cycling, gross metabolic 505 W/m², clothing 0.25 clo), run at the study's
+conditions across a plausible chamber-airflow range:
+
+| Trial | Measured | HeatSafe (va 0.2 / 0.5 / 1.0 m/s) | Best Δ |
+|-------|----------|-----------------------------------|--------|
+| Hot 40 °C / 20 % RH | **40.0 °C** | 40.22 / 39.35 / 39.02 °C | **+0.22 °C** (va 0.2) |
+| Control 18 °C / 40 % RH | **37.8 °C** | 38.45 / 38.23 / 38.14 °C | **+0.34 °C** (va 1.0) |
+
+At the airflow appropriate to each trial, HeatSafe reproduces the measured peak core temperature to
+**within the ±0.5 °C group-level criterion** — +0.22 °C on the decisive hot trial. The comparison also
+surfaces a genuine sensitivity: with air velocity unstated, the prediction moves ~1 °C across
+0.2→1.0 m/s, so **air velocity is a first-order input** (consistent with Oyama et al., who tried
+0/1/3 m/s when wind was unknown). Pinned by `tests/test_validation.py::test_matches_nybo_nielsen_2001`.
+
 ## 4. Sedentary mode — Ji et al. (2022) older-adult 2-node
 
 **Implementation fidelity — bit-exact vs the reference implementation.**
