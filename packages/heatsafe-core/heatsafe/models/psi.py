@@ -18,9 +18,10 @@ HeatSafe's own (NOT Moran's):
       core-temperature half of PSI with the coefficient doubled (5 → 10).
       Moran publishes no such half-index.  See that docstring.
     * The interpretation bands in :func:`thermal_strain_index`.
-    * The clamping of both functions to [0, 10].  Moran's PSI is not clamped;
-      values above 10 occur and are meaningful.  See :func:`_clamp`.
-    All four are unvalidated HeatSafe choices and must not be reported as PSI.
+    Neither index is clamped at 10: Moran's PSI is unbounded above, and clamping
+    would hide the worst cases (the exact regime the tool exists to warn about).
+    Only a floor at 0 (no strain when Tc ≤ baseline) is enforced.
+    All three are unvalidated HeatSafe choices and must not be reported as PSI.
 
 WHY THERE IS NO FULL PSI IN PRACTICE
 ------------------------------------
@@ -110,32 +111,26 @@ def thermal_strain_index(tc0: float, tc_t: float) -> float:
     0–5 half-range.  Doubling implicitly assumes cardiovascular strain tracks
     thermal strain one-for-one, which is untrue in general (dehydration and
     cardiovascular drift raise HR at unchanged core temperature).  Unvalidated.
-      NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 
-    The retained constant 39.5 °C is Moran's PSI ceiling core temperature
-    (DOI 10.1152/ajpregu.1998.275.1.R129) and is unaltered.
+    The constant 39.5 °C is Moran's PSI reference core temperature
+    (DOI 10.1152/ajpregu.1998.275.1.R129); it is the SCALE reference (TSI = 10 at
+    39.5 °C), NOT a ceiling.  The index is NOT clamped at 10: the sport thresholds
+    are 39.5 / 40.0 / 40.5 °C, so an upper clamp at 10 would saturate exactly at the
+    CAUTION rung and report a 40.5 °C athlete identically to a 39.5 °C one — hiding
+    the worst cases, the same defect for which the clamp was removed from
+    ``physiological_strain_index``.  Only the floor at 0 (no strain when Tc ≤ Tc,0)
+    is enforced, by the guard below.
 
     Because this is not PSI, it MUST NOT be reported or published as PSI.
 
     Interpretation bands — HeatSafe's own, NOT Moran's, and unvalidated:
-        0–3  low · 3–5 moderate · 5–7 high · 7–10 very high thermal strain
+        0–3 low · 3–5 moderate · 5–7 high · >7 very high thermal strain (unbounded above)
     Moran's scale is defined only as 0 = no strain to 10 = highest strain, with
     the cut-off used in the literature being PSI ≥ 7.5 for high risk of thermal
     injury — and that cut-off applies to the full two-term PSI, not to this
     half-index, so it cannot simply be borrowed.  These band edges were chosen
     by HeatSafe for UI banding and have no experimental basis.
-      NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     """
     if tc_t <= tc0:
         return 0.0
-    return _clamp(10.0 * (tc_t - tc0) / (39.5 - tc0), 0.0, 10.0)
-
-
-def _clamp(x: float, lo: float, hi: float) -> float:
-    # HeatSafe's own bounding of the indices to [0, 10].  Not from Moran (1998):
-    # the published PSI expression is unbounded and can exceed 10 (and go
-    # negative on cooling).  Chosen for a stable 0–10 UI gauge.  Unvalidated,
-    # and it saturates precisely in the high-strain regime the tool exists to
-    # warn about.
-    #   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
-    return max(lo, min(hi, x))
+    return 10.0 * (tc_t - tc0) / (39.5 - tc0)

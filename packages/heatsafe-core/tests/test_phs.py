@@ -284,10 +284,15 @@ def test_phs_tre_max_ge_tre_final():
     assert r.tre_max >= r.tre_final - 0.01
 
 
-def test_fluid_intake_is_80pct_sweat():
-    """fluid_intake_l == total_sw_vol_l × 0.8."""
+def test_fluid_intake_follows_acsm_2pct_rule():
+    """fluid_intake_l = the sweat loss beyond a 2 % body-mass deficit (ACSM 2007),
+    i.e. max(0, total_sweat − 0.02·weight).  NOT the old invented 0.8×sweat fraction."""
     r = _run_worker()
-    assert abs(r.fluid_intake_l - r.total_sw_vol_l * 0.8) < 0.01
+    weight_kg = 80.0  # _run_worker's subject
+    expected = max(0.0, r.total_sw_vol_l - 0.02 * weight_kg)
+    assert abs(r.fluid_intake_l - expected) < 0.01
+    # And it must never exceed total sweat, nor go negative.
+    assert 0.0 <= r.fluid_intake_l <= r.total_sw_vol_l
 
 
 # ---------------------------------------------------------------------------

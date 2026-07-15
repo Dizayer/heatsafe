@@ -37,21 +37,22 @@ required evaporation equals the environmentally-allowed evaporation at w_max:
 
     Ereq = M − W_ext − Cres − Eres − (C+R)          (signed dry exchange)
     boundary:  Ereq = w_max · Emax
-    ⇒  M_sustainable = M − Ereq + w_max · Emax
 
-That last step is a FIRST-ORDER APPROXIMATION, not an exact fixed point, and the
-file has never said so. It freezes Cres, Eres, (C+R) and Emax at the values computed
-for the *current* M and the caller's converged Tsk. At M_sustainable the respiratory
-terms would differ (both scale linearly with M) and Tsk would differ too. Re-solving
-the balance exactly gives
+Cres and Eres both scale linearly with M, so the balance solves in closed form as a
+TRUE FIXED POINT (v1.2.0 — the old `M_sustainable = M − Ereq + w_max·Emax` was a
+first-order approximation whose result depended on the input M and did not reproduce
+itself when fed back):
 
-    M* = (w_max·Emax + W_ext + (C+R)) / (1 − k),
-    k = 0.0014·(34 − ta) + 0.0173·(5.867 − pa)
+    M* = (E_ceiling + W_ext + (C+R)) / (1 − k_cres − k_eres),
+    k_cres = 0.0014·(34 − ta),  k_eres = 0.0173·(5.867 − pa)
 
-which is LOWER than the value returned here whenever M > M_sustainable — i.e. the
-returned ceiling is optimistic by roughly k·(M − M_sustainable). No number is being
-changed here; the formula is left exactly as it is.
-  NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
+The evaporative ceiling is E_ceiling = min(w_max · Emax, SWmax): cooling is bounded
+BOTH by what the air can absorb (w_max · Emax) AND by what the glands can secrete
+(SWmax).  The old ceiling used only the first term, so in desert heat it could promise
+evaporative cooling requiring ~2.4 L/h of sweat and call an impossible workload
+compensable.  Residual approximation (disclosed): (C+R) and Emax are still evaluated at
+the current skin temperature rather than at M*'s, so the ceiling is mildly optimistic;
+removing that needs a root-find around the engine.
 
 Because Ereq carries external work and the *signed* dry term natively, this handles
 cycling external work and the hot-dry heat-gain quadrant by construction (a review
@@ -110,10 +111,10 @@ from dataclasses import dataclass
 #   _hr  — Stefan-Boltzmann linearisation, evaluated at the current skin and radiant
 #          temperatures (was a fixed 4.0 W/m²·K until v1.2.0, which under-stated radiant
 #          heat GAIN under sun by up to ~40%).
-#   _hc  — max(2.38·|tsk−ta|^0.25, 8.7·va^0.6). REMAINING DIVERGENCE: ISO 7933:2004's
-#          forced-convection branch is 3.5 + 5.2·va for va <= 1 m/s and 8.7·va^0.6 above;
-#          HeatSafe drops the low-wind branch, so hc is under-stated below ~0.85 m/s.
-#          This is D-14 and is still open — see docs/DECISIONS.md.
+#   _hc  — ISO 7933:2004's piecewise forced-convection correlation: 3.5 + 5.2·va for
+#          va <= 1 m/s, 8.7·va^0.6 above (continuous at va = 1), maxed with the natural
+#          term 2.38·|tsk−ta|^0.25.  The low-wind branch was restored in v1.2.0 (D-14,
+#          fixed); this ceiling shares phs._hc, so it inherits the correction.
 from .iso_tre import iso_evaporative_resistance
 from .phs import _hc, _hr, _pa, _psk_s
 
@@ -162,11 +163,11 @@ def sustainable_effort(
     pa = _pa(ta, rh)
     psk = _psk_s(tsk)
     hc = _hc(tsk, ta, va)
-    # Clothing area factor. fcl = 1 + 0.31·Icl(clo) is the ISO 9920 regression (the
-    # form phs.py uses, kept identical here for consistency). It is NOT ISO 7933:2004's
-    # own clothing area factor, which is fcl = 1 + 0.3·Icl(clo). The 0.01/clo difference
-    # is negligible but it is a difference, so it is stated rather than papered over.
-    # Evaporative resistance and clothing area factor — ISO 7933:2004, from the SAME shared
+    # Clothing area factor fcl and dynamic evaporative resistance R_t,dyn both come from the
+    # SAME shared iso_evaporative_resistance() that phs.py and iso_tre.py use, so this uses
+    # ISO 7933:2004's fcl = 1 + 0.3·Icl(clo) — not a private copy, and not ISO 9920's
+    # 1 + 0.31·Icl.  This module MUST track them: its whole purpose is
+    # to invert the same heat balance, so if it kept its own clothing model it would become a
     # function phs.py and iso_tre.py use.  This module MUST track them: its whole purpose is
     # to invert the same heat balance, so if it kept its own clothing model it would become a
     # third answer to the same question.  (D-04)

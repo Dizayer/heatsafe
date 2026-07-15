@@ -28,10 +28,12 @@ def test_tsi_reaches_ceiling_at_39_5():
 def test_full_psi_uses_hr_term():
     thermal_only = thermal_strain_index(37.0, 38.5)  # 0-10 rescale
     full = physiological_strain_index(37.0, 38.5, 60, 150)
-    # full PSI (0-10) includes cardio strain on top of the thermal half
+    # full PSI includes cardio strain on top of the thermal half.  It is NOT clamped at 10
+    # (Moran's PSI is unbounded; D-08 removed the clamp), so we assert the floor and that the
+    # cardio term adds strain — not a false [0, 10] cap.
     assert full > 0.0
-    assert 0.0 <= full <= 10.0
     assert thermal_only > 0.0
+    assert full > thermal_only  # the heart-rate term adds strain the thermal-only index lacks
 
 
 # ---------------------------------------------------------------- sport engine
@@ -112,14 +114,18 @@ def test_sport_flags_on_thermal_DOSE_not_on_a_single_peak():
     assert sustained.minutes_above_warning >= sustained.minutes_above_danger
 
 
-def test_sport_thermal_strain_index_in_range():
+def test_sport_thermal_strain_index_is_floored_but_not_capped():
+    # TSI has a floor at 0 (no strain when Tc <= baseline) but is deliberately NOT capped
+    # at 10: the sport thresholds are 39.5/40.0/40.5 C, so a clamp at 10 would saturate at
+    # the caution rung and report a 40.5 C athlete identically to a 39.5 C one.  A hot case
+    # must therefore be allowed to exceed 10.
     r = compute_exercise(
         m=400, ta=35, rh=50, va=1.0, tg=35, icl=0.3,
         weight_kg=72, bsa=1.9, duration_min=60, acclimatation="non",
         sex="male", age=28, height_cm=178,
     )
     tsi = sport_thermal_strain(r)
-    assert 0.0 <= tsi <= 10.0
+    assert tsi > 10.0  # this case peaks above 39.5 C, so the (uncapped) index exceeds 10
 
 
 def test_core_never_exceeds_ceiling():

@@ -35,7 +35,7 @@ from .models.clothing import CLOTHING_TABLE, get_clothing
 from .models.met import compute_bsa, compute_metabolic_rate, get_met_by_mode
 from .models.phs import Segment
 from .models.risk import check_risk
-from .models.wbgt import compute_wbgt_outdoor
+from .models.wbgt import compute_wbgt_indoor, compute_wbgt_outdoor
 from .weather.api import BASE_URL, parse_weather, parse_weather_day, query_params
 from .weather.geocoding import GEO_URL, geo_query_params, parse_geocode
 
@@ -174,11 +174,17 @@ def day_scan_dict(payload: dict[str, Any]) -> dict[str, Any]:
 
     hours_out = []
     for h in p["hours"]:
-        solar = float(h["solar"]) if outdoor else 0.0
-        wbgt = compute_wbgt_outdoor(
-            float(h["ta"]), float(h["rh"]), solar, float(h["va"]),
-            solar_zenith=h.get("solar_zenith"),
-        )
+        # Match assess(): indoor uses the indoor WBGT (Tg ≈ Ta, no solar load), NOT the
+        # outdoor sensor with solar zeroed — the two use different globe models and different
+        # weightings, so calling the outdoor path for an indoor scenario made the day strip
+        # disagree with the assessment it sits beside.
+        if outdoor:
+            wbgt = compute_wbgt_outdoor(
+                float(h["ta"]), float(h["rh"]), float(h["solar"]), float(h["va"]),
+                solar_zenith=h.get("solar_zenith"),
+            )
+        else:
+            wbgt = compute_wbgt_indoor(float(h["ta"]), float(h["rh"]))
         wbgt_eff = round(wbgt["wbgt"] + addon, 2)
         risk = check_risk(wbgt_eff, m_wm2, acclimatation, mode=mode, activity=activity)
         lvl = risk.risk_level

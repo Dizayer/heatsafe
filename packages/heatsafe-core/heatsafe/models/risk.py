@@ -211,14 +211,11 @@ _SPORT_ACTION_WBGT: dict[str, float] = {"running": 28.0, "cycling": 28.0, "team 
 # the federation's".
 _SPORT_BASIS: dict[str, str] = {
     # "World Athletics" was dropped: no such published flag document exists (see above).
+    # The running label now cites the ACSM road-race flags (a real, published scale).
     "running": "ACSM road-race heat flags",
     "cycling": "UCI High-Temperature Protocol",
     "team sport": "FIFA / FIFPRO football heat protocol",
 }
-# NOTE: the "running" label above still says "World Athletics", which is an
-# unsupported attribution (see the running note). It is a user-visible output string,
-# so it is left byte-for-byte as-is here.
-#   NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
 _SPORT_DEFAULT = "running"  # unknown/custom activity → conservative endurance scale
                             # (HeatSafe's own fallback rule; no federation says this)
 

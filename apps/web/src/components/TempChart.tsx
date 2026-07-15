@@ -103,9 +103,13 @@ export function TempChart({ a, pinned }: { a: Assessment; pinned?: Assessment | 
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <i style={{ width: 14, height: 3, background: 'var(--series-skin)', borderRadius: 2 }} /> Skin temp
         </span>
-        {unc > 0 && (
+        {unc > 0 ? (
           <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
             <i style={{ width: 14, height: 9, background: 'var(--series-core)', opacity: 0.16, borderRadius: 2 }} /> ±{u.dTemp(unc).toFixed(1)}{u.tempU} band
+          </span>
+        ) : (
+          <span className="muted" style={{ fontWeight: 500 }} title="This mode has no independent validation against measured human core temperature, so no confidence band is drawn. See the Model Card.">
+            point estimate — uncertainty not quantified
           </span>
         )}
         {pinTre && (

@@ -1,7 +1,8 @@
 """
 Unit tests for met.py
 
-Spot-checks against ISO 8996:2021 MET values and DuBois BSA formula.
+Spot-checks of HeatSafe's own MET grid (see met.py — the values are HeatSafe's own,
+NOT ISO 8996 table entries) and the DuBois BSA formula.
 """
 
 import sys
@@ -19,17 +20,17 @@ from heatsafe.models.met import (
 # ---------------------------------------------------------------------------
 
 def test_worker_moderate_manual_heavy():
-    """Worker moderate manual heavy = 7.0 MET (ISO 8996:2021)."""
+    """Worker moderate manual heavy = 7.0 MET (HeatSafe's own grid; see met.py)."""
     assert get_met_by_mode("worker", "Moderate manual", "heavy") == 7.0
 
 
 def test_worker_light_manual_light():
-    """Worker light manual light = 2.5 MET (ISO 8996:2021)."""
+    """Worker light manual light = 2.5 MET (HeatSafe's own grid; see met.py)."""
     assert get_met_by_mode("worker", "Light manual", "light") == 2.5
 
 
 def test_sedentary_office_low():
-    """Sedentary office work low = 1.2 MET (ISO 8996:2021)."""
+    """Sedentary office work low = 1.2 MET (HeatSafe's own grid; see met.py)."""
     assert get_met_by_mode("sedentary", "Office work", "low") == 1.2
 
 

@@ -291,6 +291,12 @@ def compute_tnwb(ta: float, rh: float,
     cza = max(cza, _CZA_MIN)
     if fdir is None:
         fdir = _est_fdir(solar, cza)
+    # Cap the beam at the clear-sky maximum (NORMSOLAR_MAX × extraterrestrial × cos Z) — an
+    # irradiance above this is unphysical for the given sun elevation.  compute_tg applies the
+    # SAME cap; until v1.2.0 only the globe did, so above ~clear-sky the two sensors diverged
+    # (the globe saturated while the wick kept climbing on an impossible solar input).  Both
+    # clamp now.  It does not bind in the Liljegren reference cases (normal daytime solar).
+    solar = min(solar, _NORMSOLAR_MAX * _SOLAR_CONST * cza)
 
     ta_k = ta + 273.15
     tsfc_k = ta_k                       # Liljegren's assumption: surface ≈ air
@@ -354,19 +360,20 @@ def compute_tg(ta: float, solar: float, va: float,
     WHAT IS *NOT* LILJEGREN'S, and is therefore outside the scope of that paper's
     validation (RMS < 1 °C against a 50.8 mm instrumented globe):
       * the globe diameter, 150 mm per ISO 7243/7726 rather than Liljegren's 50.8 mm
-        (see _DIAM_GLOBE);
-      * the diffuse/direct split, which uses Erbs (1982) rather than Liljegren's own
-        exponential, and the clear-sky ratio cap of 1.0 rather than his 0.85
-        (see _est_fdir);
-      * the air-property sub-models inside _h_globe (thermal conductivity, Prandtl,
-        viscosity) and the saturation-vapour-pressure formula (see _vapor_pressure_hpa);
-      * the atmospheric-emissivity ceiling of 1.0 (see _emis_atm);
-      * the default sun position when ``cza`` is not supplied (see _DEFAULT_CZA);
+        (see _DIAM_GLOBE).  A bigger globe convects less and runs hotter in sun, so his
+        RMS-error statistics do not carry over to this diameter.  This is the ONE material
+        departure, and it is untested at 150 mm.
+      * the default sun position when ``cza`` is not supplied (see _DEFAULT_CZA) — HeatSafe's
+        own; Liljegren takes cza as a required input.
       * the solver: Liljegren under-relaxes a fixed-point iteration, HeatSafe applies
         Newton's method to the same quartic. This is a numerically equivalent route to
         the same root and does not change the physics.
-    ISO 7243:2017 and ISO 7726:1998 specify the globe SENSOR; neither contains this
-    energy balance, and no part of it is attributable to them.
+    Everything ELSE now uses Liljegren's own sub-models — the diffuse/direct split
+    (_est_fdir, his NORMSOLAR_MAX = 0.85 ratio cap, NOT Erbs 1982), the air-property models
+    (_viscosity, _thermal_cond, _diffusivity), the saturation-vapour pressure (_esat_hpa),
+    and the atmospheric emissivity (_emis_atm) — so at his 50.8 mm diameter the globe
+    reproduces his compiled C to 0.013 °C.  ISO 7243:2017 and ISO 7726:1998 specify the globe
+    SENSOR; neither contains this energy balance, and no part of it is attributable to them.
 
     Args:
         ta      : Air (dry-bulb) temperature (°C)

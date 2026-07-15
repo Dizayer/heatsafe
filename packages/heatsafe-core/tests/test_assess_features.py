@@ -42,12 +42,17 @@ def test_timeline_shape_and_monotonic_crossings():
 
 
 def test_dlim_binds_to_earliest_limit():
-    a = _hard_sport()
+    # Worker mode (ISO 7933 path) — it has BOTH a core-temperature limit (Tre = 38.0 °C) and
+    # a water-loss limit (Dmax95 = 5 % body mass), so it actually exercises the earliest-of-two
+    # logic.  A hard worker scenario must reach a limit, or this test asserts nothing.
+    a = _hard_worker(duration_min=480)
     tl = a.timeline
-    if tl["reached_limit"]:
-        candidates = [m for m in (tl["dlim_core_min"], tl["dlim_water_min"]) if m is not None]
-        assert tl["dlim_min"] == min(candidates)
-        assert tl["dlim_min"] == tl["safe_minutes"]
+    assert tl["dlim_basis"] == "iso7933"
+    assert tl["reached_limit"], "expected the hard worker scenario to reach an exposure limit"
+    candidates = [m for m in (tl["dlim_core_min"], tl["dlim_water_min"]) if m is not None]
+    assert candidates, "reached_limit is True but neither core nor water limit is set"
+    assert tl["dlim_min"] == min(candidates)
+    assert tl["dlim_min"] == tl["safe_minutes"]
 
 
 def test_series_has_cumulative_sweat_same_length():
@@ -163,9 +168,12 @@ def test_rain_keeps_nonacc_saturation_bump():
 
 # ----------------------------------------------------------------- precipitation
 def test_rain_reduces_sweat_and_fluid_not_core():
-    dry = _hard_worker()
-    wet = _hard_worker(precipitation=5.0)  # moderate rain → 30%
+    # Long shift so cumulative sweat clearly exceeds the ACSM 2 % body-mass deficit and the
+    # fluid-replacement figure is positive (and therefore rain-responsive).
+    dry = _hard_worker(duration_min=480)
+    wet = _hard_worker(duration_min=480, precipitation=5.0)  # moderate rain → 30%
     assert wet.phs["total_sw_vol_l"] < dry.phs["total_sw_vol_l"]
+    assert dry.phs["fluid_intake_l"] > 0  # guard: the scenario needs replacement at all
     assert wet.phs["fluid_intake_l"] < dry.phs["fluid_intake_l"]
     assert wet.interventions["rain_sweat_reduction_pct"] == 30
     # Conservative: rain must NOT lower predicted core temperature
@@ -247,11 +255,14 @@ def test_integrated_verdict_calm_when_all_calm():
     assert a.overall["note"] == ""
 
 
-def test_uncertainty_present_per_mode():
+def test_uncertainty_band_only_where_sourced():
+    # Sport carries a band (JOS-3's published group-level LoA, ±0.5 °C).  Worker/sedentary
+    # do NOT: their old ±0.3 °C was unsourced and read as a validated CI, so v1.2.0 sets them
+    # to 0.0 ("not quantified") and the UI discloses rather than draws a fake band.
     assert _hard_sport().tre_uncertainty == 0.5
     w = assess(mode="worker", ta=34, rh=55, va=0.5, duration_min=60,
                activity="Moderate manual", intensity="moderate", solar=0, outdoor=False)
-    assert w.tre_uncertainty == 0.3
+    assert w.tre_uncertainty == 0.0
 
 
 def test_to_dict_json_serialisable():

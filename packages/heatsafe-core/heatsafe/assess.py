@@ -37,7 +37,12 @@ from typing import Optional
 from .models import met as met_mod
 from .models.clothing import get_clothing
 from .models.effort import sustainable_effort
-from .models.exercise import WORK_EFFICIENCY, compute_exercise, sport_thermal_strain
+from .models.exercise import (
+    WORK_EFFICIENCY,
+    _DOSE_MIN_MINUTES,
+    compute_exercise,
+    sport_thermal_strain,
+)
 from .models.phs import (
     _DEHYDRATION_THRESHOLDS,
     PHSResult,
@@ -115,10 +120,15 @@ _RESTING_M = 65.0
 # Core-temperature model-validity ceiling (shared with the engines).
 _CEILING_C = 42.0
 
-# Per-mode core-temperature uncertainty (°C, ~1σ) surfaced as a band on the Tre
-# curve. Sport is JOS-3's group-level ±0.5 °C class (post bias correction, see
-# docs/MODEL_CARD.md); the ISO/Gagge modes are tighter within their envelopes.
-_TRE_UNCERTAINTY = {"sedentary": 0.3, "worker": 0.3, "sport": 0.5}
+# Per-mode core-temperature uncertainty (°C, ~1σ) surfaced as a band on the Tre curve.
+# Sport = 0.5 °C is JOS-3's published group-level limits of agreement (post bias
+# correction; see docs/MODEL_CARD.md) — a real, citable figure, so its band is drawn.
+# The worker/sedentary value was an UNSOURCED 0.3 °C until v1.2.0 — a number with no
+# derivation that read as a validated confidence interval.  HeatSafe has no independent
+# validation of these modes against human core temperature (the ISO engine is bit-exact
+# against the STANDARD, not against people), so no honest ± can be drawn.  0.0 signals
+# "not quantified" to the UI, which then shows a disclosure instead of a fake band.
+_TRE_UNCERTAINTY = {"sedentary": 0.0, "worker": 0.0, "sport": 0.5}
 
 # Pre-cooling (ice vest / cold-water immersion / cooling garment before exercise):
 # achievable core-temperature reduction and exponential wash-out time-constant.
@@ -185,9 +195,22 @@ class Assessment:
 _ISO_EXCLUDED_CLOTHING = {"impermeable"}
 
 
+# ISO 7933:2004 §1 (Scope) declares the application range of the PHS model.  Outside it
+# the equations are extrapolated.  Values are the standard's own limits.
+_ISO_RANGE = {
+    "ta":       (15.0, 50.0),   # air temperature (°C)
+    "pa_kpa":   (0.0, 4.5),     # partial water-vapour pressure (kPa)
+    "tr_ta":    (0.0, 60.0),    # mean radiant − air temperature (°C)
+    "va":       (0.0, 3.0),     # air velocity (m/s)
+    "icl":      (0.1, 1.0),     # clothing insulation (clo)
+}
+
+
 def _envelope_notes(
     mode: str, m_wm2: float, duration_min: int, phs: PHSResult,
     clothing_key: str = "standard",
+    ta: float | None = None, tr: float | None = None,
+    va: float | None = None, icl: float | None = None,
 ) -> list[str]:
     band = _VALID_BAND[mode]
     notes: list[str] = []
@@ -214,6 +237,42 @@ def _envelope_notes(
             f"Duration {duration_min} min exceeds the validated range "
             f"(≤ {band['dur_max']} min) for {mode} mode — extrapolated."
         )
+
+    # ISO 7933:2004 §1 environmental validity bounds (worker/sedentary run the PHS model).
+    # Each is a hard scope limit in the standard; outside it the prediction is extrapolated.
+    if mode in ("sedentary", "worker"):
+        lo, hi = _ISO_RANGE["ta"]
+        if ta is not None and not (lo <= ta <= hi):
+            notes.append(
+                f"Air temperature {ta:.0f} °C is outside ISO 7933's validity range "
+                f"({lo:.0f}–{hi:.0f} °C) — prediction is extrapolated."
+            )
+        lo, hi = _ISO_RANGE["va"]
+        if va is not None and va > hi:
+            notes.append(
+                f"Air velocity {va:.1f} m/s exceeds ISO 7933's validity range "
+                f"(≤ {hi:.0f} m/s) — prediction is extrapolated."
+            )
+        lo, hi = _ISO_RANGE["tr_ta"]
+        if ta is not None and tr is not None and (tr - ta) > hi:
+            notes.append(
+                f"Radiant load Tr − Ta = {tr - ta:.0f} °C exceeds ISO 7933's validity "
+                f"range (≤ {hi:.0f} °C) — prediction is extrapolated."
+            )
+        lo, hi = _ISO_RANGE["pa_kpa"]
+        pa = getattr(phs, "pa", None)
+        if pa is not None and pa > hi:
+            notes.append(
+                f"Water-vapour pressure {pa:.1f} kPa exceeds ISO 7933's validity range "
+                f"(≤ {hi:.1f} kPa) — prediction is extrapolated."
+            )
+        lo, hi = _ISO_RANGE["icl"]
+        if icl is not None and not (lo <= icl <= hi):
+            notes.append(
+                f"Clothing insulation {icl:.2f} clo is outside ISO 7933's validity range "
+                f"({lo:.1f}–{hi:.1f} clo) — prediction is extrapolated."
+            )
+
     if getattr(phs, "out_of_envelope", False) and phs.out_of_envelope_reason:
         notes.append(phs.out_of_envelope_reason)
     return notes
@@ -259,9 +318,28 @@ def _reeval_core(phs: PHSResult) -> None:
         return
     phs.tre_final = s[-1]
     phs.tre_max = round(max(s), 2)
-    phs.tre_caution = any(t >= phs.threshold_caution for t in s)
-    phs.tre_warning = any(t >= phs.threshold_warning for t in s)
-    phs.tre_danger = any(t >= phs.threshold_danger for t in s)
+
+    # Recompute the DOSE (minutes above each rung) as well as the flags.  Sport mode's
+    # flags are dose-based (≥ _DOSE_MIN_MINUTES above the rung), NOT peak-crossing — a
+    # single minute at the line must not latch the alarm.  Until this was fixed,
+    # _reeval_core recomputed only the booleans, and as `any(t >= thr)`, so any transform
+    # that called it (pre-cooling) silently reverted sport to peak-crossing semantics and
+    # left minutes_above_* stale.  ISO modes keep crossing semantics (Dlim IS a crossing).
+    m_caution = sum(1 for t in s if t >= phs.threshold_caution)
+    m_warning = sum(1 for t in s if t >= phs.threshold_warning)
+    m_danger = sum(1 for t in s if t >= phs.threshold_danger)
+    phs.minutes_above_caution = m_caution
+    phs.minutes_above_warning = m_warning
+    phs.minutes_above_danger = m_danger
+    if phs.mode == "sport":
+        phs.tre_caution = m_caution >= _DOSE_MIN_MINUTES
+        phs.tre_warning = m_warning >= _DOSE_MIN_MINUTES
+        phs.tre_danger = m_danger >= _DOSE_MIN_MINUTES
+    else:
+        phs.tre_caution = m_caution > 0
+        phs.tre_warning = m_warning > 0
+        phs.tre_danger = m_danger > 0
+
     hit = next((i for i, t in enumerate(s) if t >= _CEILING_C), None)
     phs.tre_ceiling_reached = hit is not None
     phs.tre_ceiling_min = (hit + 1) if hit is not None else None
@@ -438,13 +516,20 @@ def _coverage_context(phs: PHSResult) -> dict:
 
 
 def _compute_timeline(phs: PHSResult, weight_kg: float,
-                      acclimatation: str, duration_min: int) -> dict:
+                      acclimatation: str, duration_min: int, mode: str) -> dict:
     """Exposure timeline: threshold-crossing minutes and duration-limited exposure.
 
-    ``dlim`` is the earliest of the core-temperature limit (Tre reaches the mode's
-    danger threshold) and the water-loss limit (cumulative body-water loss reaches
-    the acclimatation-adjusted 'high' dehydration threshold), following the ISO
-    7933 duration-limited-exposure convention (whichever binds first).
+    For the ISO modes the reported ``dlim`` follows ISO 7933:2004's own
+    duration-limited-exposure convention: the earliest of
+      * the CORE-TEMPERATURE limit — Tre reaches the standard's single strain
+        criterion, tre,max = **38.0 °C** (NOT the tool's 'danger' rung; the three-tier
+        ladder is a presentation layer, and Dlim is defined against 38.0 °C), and
+      * the WATER-LOSS limit — cumulative body-water loss reaches ISO's **Dmax95 = 5 %
+        of body mass** (the 95th-percentile protective limit; Dmax50 = 7.5 % is also
+        reported for reference).
+    Sport mode has no ISO criterion and no defensible water-loss series, so its limit is
+    the crossing of its own danger rung, core-temperature only — stated in the UI, not
+    silently implied to be ISO.
     """
     s = phs.tre_series
 
@@ -455,20 +540,22 @@ def _compute_timeline(phs: PHSResult, weight_kg: float,
     t_warning = first_cross(phs.threshold_warning)
     t_danger = first_cross(phs.threshold_danger)
 
-    # Water-loss Dlim requires a defensible body-water-loss series. Sport mode has none
-    # (see exercise.py), so its exposure limit is core-temperature-only — which is stated
-    # in the UI rather than silently implied.
-    if phs.hydration_supported and phs.sweat_cum_l_series:
-        _, _, t_high = _DEHYDRATION_THRESHOLDS.get(
-            acclimatation, _DEHYDRATION_THRESHOLDS["partial"]
-        )
-        water_limit_l = round(t_high / 100.0 * weight_kg, 2)
+    iso_mode = mode in ("worker", "sedentary")
+
+    # Core-temperature Dlim.  ISO modes bind at tre,max = 38.0 °C (== threshold_caution for
+    # both ISO modes); sport has no ISO criterion, so it binds at its own danger rung.
+    dlim_core = t_caution if iso_mode else t_danger
+
+    # Water-loss Dlim — ISO 7933:2004 Dmax95 = 5 % of body mass.  Requires a defensible
+    # body-water-loss series; sport mode has none (see exercise.py), so it is core-only.
+    dmax95_l = None
+    dmax50_l = None
+    dlim_water = None
+    if iso_mode and phs.hydration_supported and phs.sweat_cum_l_series:
+        dmax95_l = round(0.05 * weight_kg, 2)   # ISO 7933 Dmax95
+        dmax50_l = round(0.075 * weight_kg, 2)  # ISO 7933 Dmax50 (reported, not binding)
         cum = phs.sweat_cum_l_series
-        dlim_water = next((i + 1 for i, v in enumerate(cum) if v >= water_limit_l), None)
-    else:
-        water_limit_l = None
-        dlim_water = None
-    dlim_core = t_danger
+        dlim_water = next((i + 1 for i, v in enumerate(cum) if v >= dmax95_l), None)
 
     candidates = [(m, lim) for m, lim in
                   [(dlim_core, "core"), (dlim_water, "water")] if m is not None]
@@ -485,7 +572,9 @@ def _compute_timeline(phs: PHSResult, weight_kg: float,
         "dlim_water_min": dlim_water,
         "dlim_min": dlim_min,
         "dlim_limit": dlim_limit,
-        "water_limit_l": water_limit_l,
+        "water_limit_l": dmax95_l,       # the binding limit (ISO Dmax95)
+        "water_limit_50_l": dmax50_l,    # ISO Dmax50, reported for reference
+        "dlim_basis": "iso7933" if iso_mode else "heatsafe_screen",
         "duration_min": duration_min,
         "reached_limit": dlim_min is not None,
         "safe_minutes": dlim_min if dlim_min is not None else duration_min,
@@ -618,12 +707,13 @@ def assess(
 
     # Duration-limited exposure timeline (after cooling / pre-cooling / rain).
     total_duration = sum(s.duration_min for s in segments) if segments else duration_min
-    timeline = _compute_timeline(phs, weight_kg, acclimatation, total_duration)
+    timeline = _compute_timeline(phs, weight_kg, acclimatation, total_duration, mode)
 
     # Integrated headline verdict — worst of the three signals (after all layers).
     overall = _integrated_verdict(risk.risk_level.name, phs, total_duration, risk.basis)
 
-    env_notes = _envelope_notes(mode, m_wm2, total_duration, phs, clothing_key=clothing_key)
+    env_notes = _envelope_notes(mode, m_wm2, total_duration, phs, clothing_key=clothing_key,
+                                ta=ta, tr=tr_env, va=va, icl=icl)
 
     # --- Sustainable-effort ceiling (heat-balance) ---
     w_ext = eta * max(m_wm2 - 58.2, 0.0)

@@ -75,10 +75,12 @@ def test_acclimatized_lower_plateau():
     """
     tre_non, _ = _moderate_heat(duration=60, acclimatized=False)
     tre_acc, _ = _moderate_heat(duration=60, acclimatized=True)
-    # Acclimatized starts with better thermoregulation
-    assert tre_acc[-1] <= tre_non[-1] + 0.5, (
+    # Acclimatised thermoregulation is BETTER: the final core temperature must be at or
+    # below the non-acclimatised one — not merely "within 0.5 °C above", which would pass
+    # even if acclimatisation made the subject hotter (the direction this test exists to pin).
+    assert tre_acc[-1] <= tre_non[-1] + 1e-6, (
         f"Acclimatized Tre ({tre_acc[-1]:.2f}) should not exceed non-acclimatized "
-        f"({tre_non[-1]:.2f}) by more than 0.5°C"
+        f"({tre_non[-1]:.2f})"
     )
 
 

@@ -215,24 +215,23 @@ class Recommendations:
 
 def _fluid_per_15min_ml(sweat_rate_lh: float) -> int:
     """
-    Fluid to drink per 15-min interval (mL), replacing 80% of predicted sweat loss.
+    Fluid to drink per 15-min interval (mL), aiming to keep pace with sweat loss.
 
-    HeatSafe's own, in every part: the 80 % replacement fraction, the 15-minute
-    interval, the 150 mL floor and the rounding to the nearest 25 mL.
+    ACSM's Position Stand (Sawka et al. 2007, Med Sci Sports Exerc 39(2):377-390)
+    advises drinking during activity to keep body-water loss under ~2 % of body mass —
+    i.e. broadly MATCHING sweat losses, individualised, without over-drinking.  This
+    targets the predicted sweat rate 1:1, capped at a gastric-emptying-limited
+    ~1.2 L/h (≈300 mL per 15 min) because intake faster than that is not absorbed.
 
-    NOT from Sawka et al. (2007) — the ACSM Position Stand that was this module's
-    only reference. That paper contains no equations, no replacement fraction and no
-    per-interval volume; its during-exercise guidance is to individualise intake so
-    that body-mass loss stays under ~2 %, explicitly warning that a single prescribed
-    rate suits nobody. It is not from ISO 7933:2004 either, which gives no fluid
-    advice at all.
-    The 80 % is the same invented fraction as PHSResult.fluid_intake_l in phs.py (the
-    rationale recorded there: 100 % replacement over-drinks, since some water is
-    recovered metabolically and from food). The 150 mL floor and the 25 mL rounding
-    exist so the UI never prints an absurdly small or an unpourable number.
-    Unvalidated: none of the four has been tested against measured fluid balance.
+    Until v1.2.0 this replaced a fixed 80 % of sweat — an invented fraction, wrongly
+    attributed to Sawka (which prescribes no fraction).  The 1:1 target now follows
+    ACSM's "match losses" guidance; the 300 mL GI cap, the 15-min interval, the 150 mL
+    pourability floor and the 25 mL rounding remain HeatSafe's own presentation choices.
+    Unvalidated against measured fluid balance.
     """
-    return max(150, round(sweat_rate_lh * 0.25 * 0.80 * 1000 / 25) * 25)
+    per15_ml = sweat_rate_lh * 0.25 * 1000.0   # mL to match sweat over 15 min (0.25 = 15/60 h)
+    per15_ml = min(per15_ml, 300.0)            # ~1.2 L/h gastric-emptying ceiling
+    return max(150, round(per15_ml / 25) * 25)
 
 
 def build_recommendations(
@@ -467,20 +466,30 @@ def build_recommendations(
     # tier does not trace to anything (phs.py, HeatSafe's own ladder). No standard defines
     # this disjunction, and ISO 7933:2004 has no cancel output at all — it caps exposure
     # with an allowable exposure time (Dlim). Unvalidated.
-    cancel = risk_name == "BLACK" or tre_danger
+    # The 42 °C ceiling is the STRONGEST signal the engine can emit — the projected core
+    # temperature ran off the top of the model's domain — so it must force a cancel and can
+    # never be masked by a green WBGT band.  Until this was fixed, `cancel` ignored it and the
+    # message ladder keyed the "safe" line off the WBGT band alone, so a run whose core
+    # trajectory blew through the ceiling could still print "CONDITIONS SAFE".
+    cancel = risk_name == "BLACK" or tre_danger or tre_ceiling_reached
 
-    if cancel and tre_danger:
+    if cancel and (tre_danger or tre_ceiling_reached):
         safety_msg = (
             f"STOP: Model projects dangerous core temperature for this {subject}. "
             "End activity immediately."
         )
     elif cancel:
         safety_msg = "CANCEL: WBGT exceeds safe limits for all activity intensities."
+    elif tre_warning:
+        safety_msg = (
+            f"HIGH RISK: Model projects sustained elevated core temperature for this {subject}. "
+            "Restrict intensity and monitor closely."
+        )
     elif risk_name == "RED":
         safety_msg = "HIGH RISK: Restrict to light aerobic only. Have cold water and shade available."
     elif risk_name == "ORANGE":
         safety_msg = "SIGNIFICANT RISK: Modify intensity, rest frequently, monitor symptoms."
-    elif risk_name == "YELLOW":
+    elif tre_caution or risk_name == "YELLOW":
         safety_msg = "MODERATE CONDITIONS: Stay hydrated and monitor how you feel."
     else:
         safety_msg = "CONDITIONS SAFE: Normal precautions apply."

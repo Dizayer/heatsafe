@@ -38,22 +38,23 @@ PROVENANCE OF THE HEAT BALANCE — READ BEFORE CITING THIS FILE
 The per-minute heat balance below is ISO 7933:2004 in SHAPE but not in every
 coefficient.  Do not describe this module as "ISO 7933 compliant".
 
-Brought INTO agreement with ISO 7933:2004 in v1.2.0, having previously diverged:
-    * the Lewis relation (_LR: 16.5 ASHRAE/Gagge -> 16.7 ISO)
-    * the radiative coefficient (fixed 4.0 W/m²·K -> Stefan-Boltzmann, see _hr)
-    * the required-sweat-rate equation (an invented exponential of wettedness,
-      SWreq = Ereq*exp((wreq-0.5)/0.463), whose 0.463 appears in no publication
-      -> ISO's evaporative-efficiency model, SWreq = Ereq / r, r = 1 - wreq²/2)
-    * SWmax (the ` x A_Du` factor was missing before the [250,400] clamp)
-    * wreq (was clamped to <= 1.0, making ISO's 1 < wreq < 1.7 regime unreachable
-      and silently disabling the wettedness warning for acclimatised users)
-Each of these previously disagreed with iso_tre.py, the OTHER ISO 7933 engine in
-this same repository.  There is now one answer per question.
+ONE ENGINE FOR WORKER MODE (v1.2.0).  Worker mode's core-temperature trajectory has
+always come from iso_tre.py (bit-exact against ISO 7933:2004's Annex E reference
+program).  As of v1.2.0 the worker-mode evaporative and sweat DIAGNOSTICS — Emax,
+Ereq, required wettedness, secreted sweat, and cumulative water loss — also come from
+that same engine, via its `diagnostics` output (see the `use_iso_tre` branch in the
+per-minute loop).  Until v1.2.0 this file RE-DERIVED them in a parallel loop with a
+simplified heat balance (convection+radiation from bare skin, no dSeq storage term, no
+10-minute sweat lag), so the displayed strain diverged from the ISO-exact trajectory it
+sat beside.  That parallel computation now runs ONLY for the non-ISO modes below.
 
-STILL DIVERGENT from the standard, and documented at their definitions:
-    * the convective coefficient (_hc drops ISO's low-wind branch) — D-14
-    * the clothing area factor and the clothing evaporative resistance — D-04
-    * the Emax expression (ASHRAE 2-node form; fcl omitted from the air-layer term)
+The local heat balance retained in this file (the `else` branch of the per-minute loop)
+serves SEDENTARY and SPORT, which are driven by the 2-node / JOS-3 engines, NOT by ISO
+7933 — so ISO conformance is neither claimed nor required for it.  It shares Rt,dyn with
+iso_tre via iso_evaporative_resistance, uses ISO's evaporative-efficiency sweat law
+(r = 1 − wreq²/2), and leaves wreq unclamped (ISO eq (10) has no upper bound).  Its
+convective coefficient (_hc) still uses the high-wind branch at all speeds — immaterial
+for these modes, which are not the low-wind indoor case worker mode exists for.
 
 HeatSafe's own choices in this file (no source; unvalidated):
     * _REST_MET = 1.2 MET for rest segments
@@ -307,12 +308,13 @@ _DEHYDRATION_THRESHOLDS = {
 #
 # SWmax: the worker values (250 non-acclimatised / 400 acclimatised, W/m²) are the
 # bounds of the real ISO 7933:2004 SWmax rule (see the loop below); they are used
-# only as the fallback/base here because worker SWmax is recomputed per minute.  The
-# sedentary value (200 W/m², identical for both acclimatation states) is HeatSafe's
-# own: ISO 7933:2004 never goes below 250 W/m² and always applies a ×1.25 acclimation
-# bonus, so this both floors sweating lower than the standard and makes acclimation
-# worthless in sedentary mode.  Chosen as a conservative cap for untrained people.
-# Unvalidated.
+# only as the fallback/base here because worker SWmax is recomputed per minute.
+# Sedentary now uses ISO's own floor (250 W/m²) with ISO's ×1.25 acclimatisation bonus
+# (→ 312.5 W/m²).  Until v1.2.0 sedentary used a flat 200 W/m² for both states, which was
+# HeatSafe's own — it floored sweating BELOW ISO's minimum and made acclimatisation
+# worthless (200 = 200).  A resting/office subject rarely approaches this ceiling anyway
+# (their metabolic heat load is low), so the change mainly removes an indefensibly-low cap
+# rather than altering typical output.
 #
 # The initial_tre_non / initial_tre_full entries that used to sit here were dead
 # config — compute_phs() has always taken its starting Tre from
@@ -337,8 +339,8 @@ _MODE_POSTURE = {
 _MODE_CONFIG = {
     "sedentary": {
         "tre_thresholds": (38.0, 38.5, 39.0),   # caution / warning / danger
-        "swmax_non": 200.0,                       # W/m²
-        "swmax_full": 200.0,
+        "swmax_non": 250.0,                       # ISO 7933:2004 floor (W/m²)
+        "swmax_full": 312.5,                      # 250 × 1.25 (ISO acclimatisation bonus)
         "profile_label": "Person",
     },
     "worker": {
@@ -671,6 +673,11 @@ def compute_phs(
         #
         # ``compute_iso_tre`` now reads this dict in and writes it back out; see its docstring.
         iso_state: dict = {}
+        # Worker-mode diagnostics come from the bit-exact ISO engine, not a re-derivation.
+        # Each segment appends its per-minute series; sw_totg is already cumulative because
+        # sw_tot chains through iso_state.
+        iso_diag: dict = {"emax": [], "ereq": [], "wreq": [], "swp": [],
+                          "swmax": [], "sw_totg": [], "sw_limited": False}
 
         for seg in segments:
             if seg.is_rest:
@@ -685,6 +692,7 @@ def compute_phs(
             seg_m_wm2 = seg_met * 58.2  # back to W/m² for heat balance
 
             if use_iso_tre:
+                seg_diag: dict = {}
                 seg_tre, seg_tsk = compute_iso_tre(
                     met=seg_met,
                     ta=ta, tr=tr, rh=rh, va=va, clo=icl,
@@ -697,7 +705,11 @@ def compute_phs(
                     sw_max_factor=swmax_factor,
                     state=iso_state,
                     posture=_MODE_POSTURE[mode],
+                    diagnostics=seg_diag,
                 )
+                for key in ("emax", "ereq", "wreq", "swp", "swmax", "sw_totg"):
+                    iso_diag[key].extend(seg_diag[key])
+                iso_diag["sw_limited"] = iso_diag["sw_limited"] or seg_diag["sw_limited"]
             else:
                 seg_tre, seg_tsk = compute_gagge(
                     met=seg_met,
@@ -721,6 +733,8 @@ def compute_phs(
         met_per_minute = [m] * duration_min
         wme_per_minute = [w] * duration_min
         initial_tsk = 34.1 if use_iso_tre else 33.7
+        iso_diag = {"emax": [], "ereq": [], "wreq": [], "swp": [],
+                    "swmax": [], "sw_totg": [], "sw_limited": False}
         if use_iso_tre:
             tre_series, tsk_series = compute_iso_tre(
                 met=met_val,
@@ -733,6 +747,7 @@ def compute_phs(
                 initial_skin_temp=initial_tsk,
                 sw_max_factor=swmax_factor,
                 posture=_MODE_POSTURE[mode],
+                diagnostics=iso_diag,
             )
         else:
             tre_series, tsk_series = compute_gagge(
@@ -787,140 +802,68 @@ def compute_phs(
         # Per-minute metabolic rate (supports per-segment overrides)
         m_i = met_per_minute[i]
         w_i = wme_per_minute[i]
-        cres_i = 0.0014 * m_i * (34.0 - ta)
-        eres_i = 0.0173 * m_i * (5.867 - pa_val)
 
-        # Heat transfer coefficients using dynamic Tsk
-        hc_i = _hc(tsk_i, ta, va)
-
-        # Dry convective + radiative heat exchange (W/m²)
-        # Positive = heat lost from body.  hr is now evaluated at the CURRENT skin and
-        # radiant temperatures (Stefan-Boltzmann linearisation, see _hr above), not
-        # frozen at a constant 4.0 W/m²·K.
-        hr_i = _hr(tsk_i, tr)
-        cr_i = hc_i * fcl * (tsk_i - ta) + hr_i * fcl * (tsk_i - tr)
-
-        # Evaporative capacity — ISO 7933:2004:  Emax = (Psk,s - Pa) / Rt,dyn
-        #
-        # Rt,dyn comes from `iso_evaporative_resistance`, the SAME function iso_tre.py uses.
-        # That is the point of the change: until v1.2.0 this line used the Gagge/ASHRAE
-        # two-node form with re_cl = 0.0168*Icl (a coefficient with no identifiable source)
-        # and with the clothing area factor missing from the air-layer term.  It produced an
-        # Emax 17-40% BELOW the one iso_tre.py was using for the same air, the same clothing
-        # and the same person.
-        #
-        # Worker mode therefore carried TWO DIFFERENT EVAPORATIVE CAPACITIES: the ISO one
-        # drove core temperature, and this ASHRAE one drove every number the user actually
-        # saw -- required wettedness, evaporative coverage, sweat volume, dehydration tier.
-        # The safety-critical trajectory was right and the displayed strain was wrong, which
-        # is the worst way round for it to be.  There is now one Emax.  (D-04)
-        psk_s_i = _psk_s(tsk_i)
-        emax_i = max((psk_s_i - pa_val) / r_t_dyn, 0.001)
-
-        # Required evaporation for thermal balance
-        ereq_i = m_i - w_i - cres_i - eres_i - cr_i
-
-        # REQUIRED skin wettedness.
-        #
-        # ISO 7933:2004, §5.2, EQUATION (10) — verified against the printed standard:
-        #
-        #     wreq = Ereq / Emax
-        #
-        # A bare ratio.  The standard applies NO upper bound to it, and Table 1 lists wreq
-        # ("mouillure cutanée requise") and wmax ("mouillure cutanée maximale") as two
-        # SEPARATE symbols — the required wettedness and the maximum attainable wettedness are
-        # different quantities, and conflating them is what the old clamp did.
-        #
-        # This is deliberately NOT clamped to 1.0.  wreq is the wettedness the heat
-        # balance DEMANDS, and it is unbounded: wreq > 1 is the definition of an
-        # uncompensable environment — the body would need more than a fully wet skin to
-        # stay in balance, which is impossible, so heat is stored instead.  Until v1.2.0
-        # this line read `max(0.0, min(1.0, ...))`, which:
-        #   * made ISO's 1 < wreq < 1.7 sweat regime unreachable dead code; and
-        #   * silently disabled the high-wettedness warning for ACCLIMATISED users,
-        #     whose w_max is exactly 1.0 — a clamped wreq can never exceed it.
-        # The ACHIEVED wettedness is a different quantity, capped at w_max; that is what
-        # evaporative coverage (below) reports.
-        wreq_i = max(0.0, ereq_i / emax_i)
-
-        # Evaporative coverage: how much of the required heat loss the air can absorb.
-        # 100% when the environment is compensable (Ereq <= Emax) or no cooling is needed.
-        cov_i = 100.0 if ereq_i <= 0.0 else min(100.0, 100.0 * emax_i / ereq_i)
-        evap_coverage_series.append(round(cov_i, 1))
-
-        # Maximum physiological sweat rate for this minute (W/m²).
-        #
-        # ISO 7933:2004:  SWmax = (M - 32) x A_Du,  BOUNDED to [250, 400] W/m²,  then
-        # x1.25 if acclimatised.  The product is formed BEFORE the clamp — that is the
-        # whole point of the rule, which is why iso_tre.py:  `sw_max = (met_wm2 - 32.0)
-        # * bsa;  sw_max = max(250, min(sw_max, 400))`.
-        #
-        # Until v1.2.0 this file omitted the ` * bsa`, clamping (M - 32) directly.  Since
-        # M is already in W/m², (M - 32) for any realistic worker (M = 150-450 W/m²) lands
-        # at 118-418, so the clamp bound it to 250-400 and SWmax was effectively pinned
-        # near its floor regardless of body size — a 1.6 m² and a 2.1 m² worker got the
-        # same sweat ceiling.  With the BSA product restored, SWmax responds to body size
-        # as the standard intends and the [250, 400] bracket does real work.
-        # Two engines in one repository, one standard, two different SWmax rules.
-        #
-        # The x1.25 acclimatisation bonus is what makes the 500 W/m² cap a no-op rather
-        # than an extra assumption (400 x 1.25 = 500 exactly).
-        # Sedentary: static 200 W/m² from mode config — HeatSafe's own; see _MODE_CONFIG.
-        if mode == "worker":
-            swmax_i = max(250.0, min((m_i - 32.0) * bsa, 400.0))
-            if acclimatized:
-                swmax_i = min(swmax_i * 1.25, 500.0)
-            # Apply population corrections to dynamic worker SWmax
-            swmax_i = get_swmax_adjusted(swmax_i, sex=sex, age=age, acclimatized=acclimatized)
+        if use_iso_tre:
+            # WORKER MODE — every evaporative and sweat diagnostic is taken from the bit-exact
+            # ISO engine (compute_iso_tre's `diagnostics`), NOT recomputed here.
+            #
+            # Until v1.2.0 this loop RE-DERIVED Emax / Ereq / wreq / SWreq / water-loss with a
+            # SIMPLIFIED heat balance: convection+radiation from bare skin (tsk) instead of the
+            # solved clothing-surface temperature, no dSeq equilibrium-storage term in Ereq, and
+            # no 10-minute sweat lag.  The core-temperature trajectory came from iso_tre.py and
+            # was ISO-exact, but every one of these DISPLAYED numbers came from this parallel
+            # loop and diverged from it — the same "engine-right, display-wrong" split D-04 only
+            # half-closed (it shared Rt,dyn but not the rest of the balance).  There is now one
+            # engine: iso_tre.py computes these once, bit-exactly, and hands them over.
+            emax_i = iso_diag["emax"][i]
+            ereq_i = iso_diag["ereq"][i]
+            wreq_i = iso_diag["wreq"][i]
+            swmax_i = iso_diag["swmax"][i]
+            swp_i = iso_diag["swp"][i]              # secreted sweat (W/m²), 10-min lagged
+            swmax_final = swmax_i
+            sw_eff_i = min(swp_i, swmax_i)
+            cov_i = 100.0 if ereq_i <= 0.0 else min(100.0, 100.0 * emax_i / ereq_i)
+            # ISO's own cumulative water loss (respiratory + secreted sweat), grams → litres.
+            # sw_totg is already cumulative (sw_tot chains through iso_state across segments).
+            total_sw_vol_l = iso_diag["sw_totg"][i] / 1000.0
         else:
+            # SEDENTARY / SPORT — no ISO engine drives these modes, so the diagnostics are
+            # derived here from the 2-node / JOS-3 skin temperature.  Rt,dyn is shared with
+            # iso_tre via iso_evaporative_resistance; wreq is a bare ratio (ISO eq (10), no
+            # upper clamp); the sweat law is ISO's evaporative-efficiency form
+            # (r = 1 − wreq²/2, or (2 − wreq)²/2 for 1 < wreq < 1.7, floored at 0.05).
+            cres_i = 0.0014 * m_i * (34.0 - ta)
+            eres_i = 0.0173 * m_i * (5.867 - pa_val)
+            hc_i = _hc(tsk_i, ta, va)
+            hr_i = _hr(tsk_i, tr)
+            cr_i = hc_i * fcl * (tsk_i - ta) + hr_i * fcl * (tsk_i - tr)
+            psk_s_i = _psk_s(tsk_i)
+            emax_i = max((psk_s_i - pa_val) / r_t_dyn, 0.001)
+            ereq_i = m_i - w_i - cres_i - eres_i - cr_i
+            wreq_i = max(0.0, ereq_i / emax_i)
+            cov_i = 100.0 if ereq_i <= 0.0 else min(100.0, 100.0 * emax_i / ereq_i)
             swmax_i = swmax_static
-        swmax_final = swmax_i
-
-        # Required sweat rate — ISO 7933:2004.
-        #
-        # The standard divides Ereq by an evaporative EFFICIENCY r, which falls as the
-        # skin gets wetter (a wetter skin wastes more of its sweat as drip):
-        #     r = 1 - wreq²/2          (wreq <= 1)
-        #     r = (2 - wreq)²/2        (1 < wreq < 1.7)
-        #     SWreq = Ereq / r,  floored at r = 0.05;  SWreq = SWmax once wreq >= 1.7
-        # iso_tre.py in this repository already implemented exactly this.
-        #
-        # Until v1.2.0 phs.py instead used SWreq = Ereq * exp((wreq - 0.5) / 0.463),
-        # labelled "the ISO 7933 exponential".  ISO 7933 has no exponential here, and the
-        # constant 0.463 appears in no publication — it was inherited from the RegulHeat
-        # predecessor with no traceable source.  The two disagreed across the entire
-        # range: at wreq = 1 (fully wetted skin — humid heat, the case this tool exists to
-        # warn about) it returned 2.94*Ereq where ISO returns 2.00*Ereq, over-predicting
-        # sweat and hence water loss and dehydration risk by ~47%; at wreq = 0 it returned
-        # 0.34*Ereq where ISO returns 1.00*Ereq, under-predicting sweat in dry heat.
-        # Two engines in one repository, one standard, two different sweat laws.
-        #
-        # NOTE this is the sweat SECRETED, not the sweat evaporated.  Dividing by r < 1
-        # is exactly how ISO accounts for wasted (dripped) sweat: the wetter the skin, the
-        # more must be secreted to achieve the same evaporative cooling.
-        if ereq_i > 0.0:
-            if wreq_i >= 1.7:
-                swp_i = swmax_i             # ISO: sweating is at its ceiling
-            else:
-                if wreq_i > 1.0:
-                    r_eff = (2.0 - wreq_i) ** 2 / 2.0
+            swmax_final = swmax_i
+            if ereq_i > 0.0:
+                if wreq_i >= 1.7:
+                    swp_i = swmax_i
                 else:
-                    r_eff = 1.0 - wreq_i ** 2 / 2.0
-                r_eff = max(r_eff, 0.05)    # ISO's efficiency floor
-                swp_i = ereq_i / r_eff
-        else:
-            swp_i = 0.0
+                    r_eff = ((2.0 - wreq_i) ** 2 / 2.0 if wreq_i > 1.0
+                             else 1.0 - wreq_i ** 2 / 2.0)
+                    r_eff = max(r_eff, 0.05)
+                    swp_i = ereq_i / r_eff
+            else:
+                swp_i = 0.0
+            # `>=` so saturation latches when swp is pinned exactly at swmax (a strict `>` on
+            # equal floats never fires — the bug the ISO branch avoids by reading sw_limited
+            # from the engine).
+            sw_limited = sw_limited or (swp_i >= swmax_i and ereq_i > 0.0)
+            sw_eff_i = min(swp_i, swmax_i)
+            # 675 W·h/L is the latent heat of vaporisation of sweat (~2 430 kJ/kg); a physical
+            # constant, no citation claimed.  Litres from the SECRETED (SWmax-capped) rate.
+            total_sw_vol_l += sw_eff_i * bsa / 675.0 / 60.0
 
-        sw_limited = sw_limited or (swp_i > swmax_i)
-        sw_eff_i = min(swp_i, swmax_i)
-        # 675 is not a citation: it is the unit conversion W/m² → L/h, i.e. the latent
-        # heat of vaporisation of sweat (~2 430 kJ/kg ≈ 675 W·h per litre).  Physical
-        # constant, no source claimed.  Note the litres are derived from the SECRETED
-        # sweat rate (capped at SWmax), not from evaporated sweat — see the hydration
-        # block in PHSResult for why that distinction matters.
-        sw_vol_lmin = sw_eff_i * bsa / 675.0 / 60.0
-        total_sw_vol_l += sw_vol_lmin
-
+        evap_coverage_series.append(round(cov_i, 1))
         swp_series.append(round(sw_eff_i, 1))
         sweat_cum_l_series.append(round(total_sw_vol_l, 4))
 
@@ -954,6 +897,11 @@ def compute_phs(
         emax_final = emax_i
         wreq_final = wreq_i
         swp_final = swp_i
+
+    # Worker mode: the sweat-saturation signal comes from the ISO engine, which flags it
+    # when SWreq reaches SWmax (a `>=` comparison the engine owns), so it latches even in the
+    # worst heat where the old strict-`>` test on equal floats never fired.
+    sw_limited = sw_limited or iso_diag.get("sw_limited", False)
 
     # Dehydration risk from total sweat volume vs body mass.
     # Thresholds are HeatSafe's own (see _DEHYDRATION_THRESHOLDS): neither Sawka et al.
@@ -999,7 +947,13 @@ def compute_phs(
         swp_wm2=round(swp_final, 1),
         sw_vol_lh=round(sw_vol_lh, 2),
         total_sw_vol_l=round(total_sw_vol_l, 2),
-        fluid_intake_l=round(total_sw_vol_l * 0.8, 2),
+        # Fluid to replace = the sweat loss that would carry the subject PAST a 2 % body-mass
+        # deficit, following ACSM's position stand (Sawka et al. 2007, Med Sci Sports Exerc
+        # 39(2):377-390): the goal of drinking during work/exercise is to keep body-water loss
+        # under ~2 % of body mass.  Losses up to 2 % need not be replaced during the exposure;
+        # everything beyond it should.  Until v1.2.0 this was total_sweat × 0.8 — an 80 %
+        # fraction with no source, mis-attributed to Sawka (which contains no such fraction).
+        fluid_intake_l=round(max(0.0, total_sw_vol_l - 0.02 * weight_kg), 2),
         wreq_final=round(wreq_final, 3),
         minutes_above_caution=minutes_above_caution,
         minutes_above_warning=minutes_above_warning,

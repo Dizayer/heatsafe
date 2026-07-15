@@ -35,22 +35,25 @@ they survived so long — fixing either one alone made agreement WORSE:
 * the MET round-trip was lossy (callers divided W/m² by 58.2, this module multiplied
   back by 58.15), so a request for M = 150 W/m² reached the engine as 149.87.
 
-It is still NOT a pure or complete ISO 7933:2004 implementation.  Known, deliberate
-departures — each marked at its site below:
+This module reproduces ISO 7933:2004's Annex E reference program BIT-EXACTLY on all ten
+Annex F cases (including the walking case and both seated cases).  The remaining
+HeatSafe-specific choices — none of which break Annex F agreement — are:
 
-* ``a_r_du`` (effective radiating area) is hard-wired to 0.77, the STANDING value.
-  ISO gives 0.70 sitting and 0.67 crouching; posture is not modelled.
-* WALKING is not modelled: ISO adds an estimated walking speed to the relative air
-  velocity, with a direction term (THETA).  Annex F case 10 exercises this and is the
-  one case this module cannot reproduce (0.13 °C off, and excluded from the score
-  rather than quietly allowed to pass).
 * ``sw_max_factor`` (sex/age scaling of the sweat-rate ceiling) is a HeatSafe
-  extension with no counterpart in ISO 7933.
+  extension with no counterpart in ISO 7933.  It defaults to 1.0 (no effect), which is
+  what Annex F uses.
 * ``_TRE_CEILING`` (42 °C clamp) is a HeatSafe guard with no counterpart in
-  ISO 7933.
-* The water-loss / exposure-time limits of ISO 7933 (D_max50 = 7.5 % and
-  D_max95 = 5 % of body mass; the 38 °C Tre exposure-limit criterion) are not
-  implemented here at all; this module returns temperature series only.
+  ISO 7933.  It binds only far outside the standard's validity range.
+
+Posture (``a_r_du`` = 0.67/0.70/0.77 crouching/sitting/standing) and WALKING (relative
+air velocity with a direction term) ARE modelled — both were required to reproduce
+Annex F cases 5–6 (seated) and 10 (walking), and all three now match bit-exactly.
+
+The water-loss / exposure-time limits of ISO 7933 (Dmax50 = 7.5 % and Dmax95 = 5 % of
+body mass; the 38 °C Tre criterion) are supported: this module accumulates ISO's water
+loss (respiratory + secreted sweat, in grams) and exposes it, along with Emax, Ereq,
+wreq and secreted sweat, through the optional ``diagnostics`` output.  phs.py consumes
+those, and assess.py applies the exposure-limit criteria.
 
 PROVENANCE — what has been read, and what has not.
 
@@ -135,13 +138,15 @@ pythermalcomfort — Tartarini F, Schiavon S (2020). "pythermalcomfort: A Python
 
 Removed citation
 ----------------
-An "Ioannou LG et al. (2019), J Therm Biol 82:220–229" reference was inherited
-from the RegulHeat predecessor.  That citation is fabricated; the real paper is
-Ioannou LG, Tsoutsoubi L, Mantzios K, et al. (2022), "Indicators to assess
-physiological heat strain — Part 3", Temperature 9(3):274–291,
-DOI 10.1080/23328940.2022.2044739.  Nothing in this module derives from it, so
-it has been deleted rather than corrected: an unused citation is still a false
-claim of provenance.
+An "Ioannou LG et al. (2019)" reference was inherited from the RegulHeat
+predecessor with the wrong journal/volume.  The underlying WORK is real — Ioannou
+LG, Tsoutsoubi L, Mantzios K, Flouris AD (2019), "A free software to predict heat
+strain according to the ISO 7933:2018", Ind Health 57(6):711–720,
+DOI 10.2486/indhealth.2018-0216 (PMID 30918161) — so it was MISCITED, not
+fabricated (a correction to an earlier over-broad audit finding; a dead reference
+record proves the record wrong, not that the work does not exist).  Nothing in
+this module derives from it, so the reference has been removed rather than
+repaired: an unused citation is still a false claim of provenance.
 """
 
 import math
@@ -278,6 +283,7 @@ def compute_iso_tre(
     posture: str = "standing",
     walk_speed: float | None = None,
     walk_theta: float | None = None,
+    diagnostics: dict | None = None,
 ) -> tuple[list[float], list[float]]:
     """Run the ISO 7933 thermoregulatory model per-minute.
 
@@ -317,9 +323,10 @@ def compute_iso_tre(
     ----------
     met : float
         Metabolic rate in MET units.  Converted internally with
-        1 MET = 58.15 W/m², matching pythermalcomfort's ``met_to_w_m2``
-        constant.  (ISO 8996 rounds the same quantity to 58.2 W/m²; a previous
-        version of this docstring quoted 58.2 while the code used 58.15.)
+        1 MET = 58.2 W/m² (ISO 8996's rounding), the SAME constant callers use to
+        divide W/m² back to MET — so the round-trip is lossless.  Until v1.2.0 this
+        multiplied back by 58.15 (pythermalcomfort's ``met_to_w_m2``) while callers
+        divided by 58.2, so M = 150 W/m² reached the engine as 149.87.
     ta, tr, rh, va, clo : float
         Environmental and clothing parameters (same as Gagge wrapper).
     weight_kg, bsa : float
@@ -382,15 +389,6 @@ def compute_iso_tre(
     p_a = _p_sat_tetens(ta) * rh / 100.0
 
     # Body specific heat per unit area (W·min/(°C·m²)).
-    # The ISO 7933:2004 reference program uses c_sp = 57.83·weight/A_Du, and so
-    # does pythermalcomfort v2.x (`sp_heat = 57.83 * weight / a_dubois`).  The
-    # 58.15 here is NOT that value: it is the MET→W/m² constant reused as a
-    # specific heat (current pythermalcomfort master does the same, apparently
-    # inadvertently, via `sp_heat = met_to_w_m2 * weight / a_dubois`).  It runs
-    # ~0.55 % high, giving the body slightly too much thermal inertia and so a
-    # slightly slower core-temperature rise.  The value is left as-is per the
-    # freeze on numeric changes.
-    # NUMERIC DEFECT — see docs/DECISIONS.md (pending review).
     # Specific body heat, c_sp.  ISO 7933:2004 Table 1 defines it as "chaleur massique du
     # corps", in watts per square metre per kelvin — a MATERIAL PROPERTY of the body, and a
     # symbol of its own, distinct from everything else in the model.  The reference program
@@ -576,6 +574,22 @@ def compute_iso_tre(
     tre_series: list[float] = []
     tsk_series: list[float] = []
 
+    # Diagnostics surfaced to the caller (phs.py) so worker-mode sweat, required
+    # wettedness, evaporative capacity and water loss come from THIS bit-exact engine
+    # rather than a parallel re-derivation.  ISO 7933:2004 accumulates total water loss
+    # (respiratory + secreted sweat) and expresses it in grams via
+    #   SWtotg = SWtot · 2.67 · A_Du / 1.8 / 60.
+    # `sw_tot` chains across segments through `state` so a multi-segment shift does not
+    # reset the water-loss counter at every break.
+    sw_tot = state.get("sw_tot", 0.0) if state else 0.0
+    diag_emax: list[float] = []
+    diag_ereq: list[float] = []
+    diag_wreq: list[float] = []
+    diag_swp: list[float] = []
+    diag_swmax: list[float] = []
+    diag_sw_totg: list[float] = []
+    diag_sw_limited = False
+
     for _minute in range(duration_min):
         t_sk0 = t_sk
         t_re0 = t_re
@@ -724,9 +738,9 @@ def compute_iso_tre(
             e_p = wp * e_max
 
         # 7. Body heat storage and core temperature — ISO 7933:2004
-        #    (dStorage = Ereq − Ep + dStoreq).  See the e_req note above: the
-        #    d_stored_eq term is added back here but was never subtracted out
-        #    of e_req, so it is double-counted relative to ISO.
+        #    (dStorage = Ereq − Ep + dStoreq).  d_stored_eq is added back here and
+        #    IS subtracted out of e_req above (see the eq (9) note), so it is not
+        #    double-counted — this matches ISO 7933:2004 exactly (D-05, fixed).
         d_storage = e_req - e_p + d_stored_eq
 
         # Iterative solver for core temp with variable skin/core weighting —
@@ -772,6 +786,24 @@ def compute_iso_tre(
         tre_series.append(t_re)
         tsk_series.append(t_sk)
 
+        # Per-minute diagnostics (ISO 7933:2004, bit-exact with the trajectory above).
+        # `sweat_rate` is the SECRETED sweat after the 10-min lag; ISO's water-loss
+        # accumulator sums it with respiratory evaporation e_res.
+        sw_tot += sweat_rate + e_res
+        sw_totg = sw_tot * 2.67 * bsa / 1.8 / 60.0
+        if diagnostics is not None:
+            diag_emax.append(e_max)
+            diag_ereq.append(e_req)
+            diag_wreq.append(w_req)
+            diag_swp.append(sweat_rate)
+            diag_swmax.append(sw_max)
+            diag_sw_totg.append(sw_totg)
+            # ISO pins SWreq to SWmax once the glands saturate; sw_req == sw_max is the
+            # saturation signal (a strict `>` on equal floats never latches — the phs.py
+            # bug this replaces).
+            if sw_req >= sw_max:
+                diag_sw_limited = True
+
     # Hand the full state back so the caller can resume from it.  Note these are the RAW,
     # unrounded values — the series above are rounded for display, and chaining a rounded
     # value would inject a fresh quantisation error at every segment boundary.
@@ -779,6 +811,14 @@ def compute_iso_tre(
         state.update(
             t_re=t_re, t_cr=t_cr, t_sk=t_sk,
             t_cr_eq=t_cr_eq, t_sk_t_cr_wg=t_sk_t_cr_wg, sweat_rate=sweat_rate,
+            sw_tot=sw_tot,
+        )
+
+    if diagnostics is not None:
+        diagnostics.update(
+            emax=diag_emax, ereq=diag_ereq, wreq=diag_wreq,
+            swp=diag_swp, swmax=diag_swmax, sw_totg=diag_sw_totg,
+            sw_limited=diag_sw_limited,
         )
 
     return tre_series, tsk_series

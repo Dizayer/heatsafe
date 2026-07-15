@@ -7,4 +7,4 @@ Three population modes:
 
 All environmental screening via ISO 7243 WBGT.
 """
-__version__ = "1.0.0"
+__version__ = "1.2.0"
