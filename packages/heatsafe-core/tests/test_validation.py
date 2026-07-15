@@ -124,6 +124,26 @@ def test_matches_nybo_nielsen_2001():
     assert abs(peak(18, 40, 60, va=1.0) - 37.8) <= 0.5
 
 
+def test_gonzalez_alonso_1995_overpredicts_elite():
+    """Direct comparison — documents a known limitation (docs/VALIDATION.md §3.1 case B).
+
+    González-Alonso et al. (1995), J Appl Physiol 79(5):1487-1496,
+    DOI 10.1152/jappl.1995.79.5.1487: 7 elite heat-acclimated cyclists (74 kg, 178 cm,
+    VO2max ~67) cycled at 220 W (62% VO2max) for 2 h at 35.4 C / 48% RH / wind ~2 m/s.
+    In the euhydration trial core temperature PLATEAUED at rectal 38.2 C. HeatSafe (JOS-3,
+    a generic body) predicts a continued rise and OVER-predicts by ~1 C, because it cannot
+    capture the superior heat dissipation of elite acclimatized athletes. We pin that this
+    over-prediction stays in the physiologically-expected, fail-safe band (predicted higher
+    than measured, by 0.4-1.6 C) rather than silently drifting."""
+    bsa = 0.202 * 74 ** 0.425 * 1.78 ** 0.725
+    m_wm2 = 2.94 * 20.8 * 1000 / 60 / bsa          # VO2 2.94 L/min gross metabolic
+    r = compute_exercise(m=m_wm2, ta=35.4, rh=48, va=2.0, tg=35.4, icl=0.2, weight_kg=74,
+                         bsa=bsa, duration_min=120, acclimatation="partial", sex="male",
+                         age=28, height_cm=178, work_efficiency=0.23, tr=35.4)
+    delta = r.tre_series[-1] - 38.2   # vs measured rectal plateau
+    assert 0.4 <= delta <= 1.6, f"expected a fail-safe over-prediction, got Δ={delta:+.2f} C"
+
+
 def test_bias_correction_matches_oyama_2023():
     """The −0.18 °C correction HeatSafe applies is exactly Oyama et al. (2023)'s reported
     Bland–Altman bias (JOS-3 simulates +0.18 °C high). Guards against a silent change to a

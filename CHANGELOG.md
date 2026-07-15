@@ -4,6 +4,43 @@ All notable changes to HeatSafe are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [semantic versioning](https://semver.org/).
 
+## [1.3.0] — 2026-07-16
+
+The launch-ready release: a heart-rate-based strain index, honest UI disclosures, and the
+first direct validation of HeatSafe's predictions against measured human core temperature.
+
+### Added
+- **Physiological Strain Index (PSI).** Sport mode now computes the genuine two-term Moran,
+  Shitzer & Pandolf (1998) PSI when the user supplies a resting and an end-exercise heart rate,
+  combining those measured heart rates with the model's predicted core temperature. Without heart
+  rate no strain index is shown. The former coefficient-doubled, heart-rate-free "thermal strain
+  index" (HeatSafe's own invention) was retired.
+- **Direct validation against controlled human experiments** (`docs/VALIDATION.md`,
+  `tests/test_validation.py`). HeatSafe is run against fully-specified chamber studies and
+  compared to their measured core temperature: it reproduces Nybo & Nielsen (2001) to **+0.22 °C**
+  at high strain, and over-predicts González-Alonso et al. (1995) by **~1 °C** for elite
+  heat-acclimated cyclists in compensable conditions (the documented limitation, in the fail-safe
+  direction). A machine-checked test also proves HeatSafe's sport engine reproduces the `jos3`
+  library it is built on, so Oyama et al. (2023)'s 29-experiment validation transfers.
+
+### Changed
+- **Worker-mode diagnostics unified** onto the bit-exact ISO engine (no more parallel divergent
+  computation); the ISO exposure limit now follows ISO 7933 (Tre 38.0 °C + Dmax95 = 5 % body mass).
+- **Invented numbers dossier** (`docs/INVENTED_NUMBERS.md`) resolved per review: sedentary SWmax
+  → ISO floor; unsourced ±0.3 °C worker/sedentary uncertainty band removed (sport ±0.5 °C kept,
+  it is Oyama's group-level limits of agreement, now explained in the UI with an info icon);
+  fluid replacement → ACSM <2 % body-mass-deficit rule; dehydration tiers re-anchored to ACSM
+  (2/4/6 % body mass); evaporative-coverage relabelled a derived indicator; the rain
+  evaporation-credit feature removed entirely.
+
+### Fixed
+- Behavioural safety fixes: pre-cooling no longer reverts sport dose flags; the 42 °C ceiling
+  forces a cancel and cannot print "CONDITIONS SAFE"; the day strip uses indoor WBGT indoors;
+  the sport strain index and PSI are no longer clamped at 10.
+- Documentation purged of the fabricated Annex F benchmark and the retracted "Ioannou fabricated"
+  claim; all thresholds and the Model Card brought in line with the shipped code; citations
+  verified against PubMed.
+
 ## [1.2.0] — 2026-07-15
 
 An accuracy release for the ISO 7933 worker engine and the outdoor WBGT sensor.
