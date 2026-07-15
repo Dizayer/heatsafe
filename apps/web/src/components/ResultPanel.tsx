@@ -223,9 +223,18 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
         <Tile k="Final core temp" v={u.fmtTemp(p.tre_final, 1)} u={u.tempU} />
         <Tile k="Evaporative cooling" v={p.evap_coverage_pct.toFixed(0)} u="%"
           tip="Share of the heat you must shed that the air can physically absorb. Below 100% the surplus accumulates as body heat, and the sweat that cannot evaporate drips off — water lost for no cooling. This is a derived indicator (Emax/Ereq), not a validated risk index." />
-        {a.psi !== null && (
-          <Tile k="PSI (Moran, 0–10+)" v={a.psi.value.toFixed(1)}
-            tip={`Physiological Strain Index (Moran et al. 1998). Combines your measured resting HR (${a.psi.hr0}) and end-exercise HR (${a.psi.hr_t}) with the model's predicted core temperature (${a.psi.tc0}→${a.psi.tc_t} °C). Scale 0–10 (higher = more strain); not capped above 10. Not clinically diagnostic.`} />
+        {beta && (
+          a.psi !== null ? (
+            <Tile k="PSI (Moran, 0–10+)" v={a.psi.value.toFixed(1)}
+              tip={`Physiological Strain Index (Moran et al. 1998). Combines your measured resting HR (${a.psi.hr0}) and end-exercise HR (${a.psi.hr_t}) with the model's predicted core temperature (${a.psi.tc0}→${a.psi.tc_t} °C). Scale 0–10 (higher = more strain); not capped above 10. Not clinically diagnostic.`} />
+          ) : (
+            <div className="tile">
+              <div className="k">PSI (Moran, 0–10+)<Info text="The Physiological Strain Index (Moran et al. 1998) combines heart rate with predicted core temperature. HeatSafe has no heart-rate model, so tick “Enter heart rate” in the sport options and give your resting and end-exercise HR to compute it." /></div>
+              <div className="v" style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink-3)', lineHeight: 1.3 }}>
+                Enter heart rate<br />to see PSI
+              </div>
+            </div>
+          )
         )}
         {p.hydration_supported && (
           <>

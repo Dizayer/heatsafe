@@ -104,13 +104,14 @@ export function TempChart({ a, pinned }: { a: Assessment; pinned?: Assessment | 
           <i style={{ width: 14, height: 3, background: 'var(--series-skin)', borderRadius: 2 }} /> Skin temp
         </span>
         {unc > 0 ? (
-          <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500, cursor: 'help' }}
-            title="±0.5 °C is JOS-3's group-level agreement with measured core temperature (Oyama et al. 2023): 27 of 29 exercise experiments fell within ±0.5 °C. It is a group-level band, not an individual confidence interval — individual athletes can differ more.">
+          <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
             <i style={{ width: 14, height: 9, background: 'var(--series-core)', opacity: 0.16, borderRadius: 2 }} /> ±{u.dTemp(unc).toFixed(1)}{u.tempU} band
+            <span className="info" tabIndex={0}>i<span className="tip">±0.5 °C is JOS-3's group-level agreement with measured core temperature (Oyama et al. 2023): 27 of 29 exercise experiments fell within ±0.5 °C. It is a group-level band, not an individual confidence interval — individual athletes can differ more.</span></span>
           </span>
         ) : (
-          <span className="muted" style={{ fontWeight: 500 }} title="This mode has no independent validation against measured human core temperature, so no confidence band is drawn. See the Model Card.">
+          <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
             point estimate — uncertainty not quantified
+            <span className="info" tabIndex={0}>i<span className="tip">This mode has no independent validation against measured human core temperature, so no confidence band is drawn. See the Model Card.</span></span>
           </span>
         )}
         {pinTre && (
