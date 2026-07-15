@@ -4,6 +4,119 @@ All notable changes to HeatSafe are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [semantic versioning](https://semver.org/).
 
+## [1.2.0] — 2026-07-15
+
+An accuracy release for the ISO 7933 worker engine and the outdoor WBGT sensor.
+**Numbers you obtained from v1.0.0 or v1.1.0 may have changed.** Worker-mode sweat
+rate, required wettedness, evaporative capacity, cumulative water loss and the
+safe-exposure time (Dlim), together with outdoor WBGT, all move in this release. Read
+this entry before comparing any earlier output with a v1.2.0 one.
+
+### Changed
+
+- **The ISO 7933 worker engine is now validated against ISO 7933:2004's own reference
+  program, bit-exactly.** The standard's Annex E reference program was transcribed
+  line-for-line as a test oracle (`tests/iso7933_annex_e_reference.py`), and the shipped
+  engine (`models/iso_tre.py`) now agrees with it to **0.0000 °C** on all ten Annex F
+  reference cases (`tests/test_iso_annex_f.py`), well inside the standard's own stated
+  conformance tolerances (±0.1 °C on rectal temperature, ±1 % on water loss). The previous
+  suite (`tests/test_iso_validation.py`, now deleted) validated against a fabricated
+  five-case benchmark — two of whose scenarios ran at an impossible M = 300 W/m² and
+  demanded the tool call an uncompensable environment safe for a full shift. That
+  benchmark and its miscitation are gone; the genuine ten-case Annex F table replaces it.
+
+- **Worker mode now runs on one engine, not two.** The core-temperature trajectory always
+  came from the ISO-exact `iso_tre.py`, but the evaporative and sweat DIAGNOSTICS the user
+  actually saw — Emax, Ereq, required wettedness, secreted sweat and cumulative water loss
+  — were re-derived in a parallel loop in `phs.py` with a simplified heat balance
+  (convection and radiation from bare skin, no equilibrium-storage term, no 10-minute sweat
+  lag), and diverged from the trajectory sitting beside them. Those diagnostics now come
+  from the single bit-exact engine, via its `diagnostics` output; the parallel loop runs
+  only for the non-ISO (sedentary / sport) modes. "Two engines, two Emax, two sweat laws"
+  is closed.
+
+- **Outdoor WBGT is now the full Liljegren (2008) two-part model.** Until this release only
+  Liljegren's black-globe energy balance was used, paired with Stull's (2011) *psychrometric*
+  wet bulb for the 0.70-weighted natural-wet-bulb term — a function of air temperature and
+  humidity only, blind to wind and sun. The natural wet bulb is now Liljegren's wetted-wick
+  energy balance (`compute_tnwb`), taking wind, solar irradiance, beam fraction and solar
+  zenith angle, so the ~70 % of the outdoor index that was structurally blind to solar load
+  (and read low, understating strain in sun) no longer is. Both sensors are transcribed from
+  Liljegren's Argonne reference C implementation and reproduce it to within its own 0.02 K
+  convergence tolerance across hot/humid, hot/dry, calm and windy conditions in sun and
+  shade (`tests/test_wbgt.py`). One deliberate departure: the 150 mm ISO globe rather than
+  Liljegren's 50.8 mm globe (noted at the code; Liljegren's error statistics do not carry
+  over to it).
+
+- **The ISO exposure limit (Dlim / "safe exposure") now follows ISO 7933:2004.** It is the
+  earliest of the CORE-TEMPERATURE limit — rectal temperature reaching the standard's single
+  strain criterion **tre,max = 38.0 °C** — and the WATER-LOSS limit — cumulative body-water
+  loss reaching **Dmax95 = 5 % of body mass** (the 95th-percentile protective limit; the
+  50th-percentile **Dmax50 = 7.5 %** is also reported). Previously Dlim bound at the tool's
+  own "danger" rung and an invented dehydration tier, and over-reported the safe exposure
+  time. Sport mode has no ISO criterion and keeps a core-temperature-only screening limit,
+  now labelled as such rather than implied to be ISO.
+
+### Fixed
+
+Coefficient and behaviour corrections that bring the worker heat balance into agreement with
+ISO 7933:2004 (each previously disagreed with the ISO-exact engine in the same repository):
+
+- Required-sweat-rate law — an invented exponential of wettedness (whose 0.463 constant
+  appears in no publication) replaced by ISO's evaporative-efficiency model (r = 1 − wreq²/2).
+- `SWmax = (M − 32) × A_Du`, bounded to [250, 400] W/m² then ×1.25 if acclimatised — the
+  `× A_Du` (body-surface-area) factor had been dropped, pinning SWmax near its floor
+  regardless of body size.
+- Lewis relation 16.5 (ASHRAE/Gagge) → **16.7** (ISO).
+- Radiative coefficient — a frozen 4.0 W/m²·K → Stefan-Boltzmann linearisation evaluated at
+  the current skin and radiant temperatures.
+- Specific heat `c_sp = 57.83 · weight / A_Du` (matches ISO's reference program).
+- Ereq now subtracts the equilibrium heat-storage term dSeq; it had been omitted,
+  double-counting equilibrium storage into the core during the transient.
+- Required wettedness `wreq = Ereq/Emax` is left unclamped (ISO eq (10) has no upper bound);
+  the old `min(1.0, …)` made ISO's 1 < wreq < 1.7 regime unreachable and silently disabled
+  the high-wettedness warning for acclimatised users (whose w_max is exactly 1.0).
+- Convective coefficient regains ISO's low-wind branch (3.5 + 5.2·va for va ≤ 1 m/s).
+- Initial core temperature 36.8 °C, and the full six-variable model state (Tre, Tcr, Tsk,
+  Tcr,eq, TskTcrwg, sweat rate — not just Tre and Tsk) is now carried across work/rest
+  segment boundaries.
+- Clothing — shorts + short-sleeve shirt icl = 0.36 clo (ASHRAE 55 / ISO 9920); impermeable
+  shell WBGT add-on = 10.0 (ISO 7243:2017 Table F.1, vapour-barrier suit).
+- Sustainable-effort ceiling — evaporative cooling is now bounded by both what the air can
+  absorb and what the glands can secrete, E_ceiling = min(w_max·Emax, SWmax); the old ceiling
+  used only the first term.
+- Sport core-temperature flags are dose-based (≥ 5 min above a rung), not peak-crossing.
+- PSI / TSI indices are no longer clamped at 10 — Moran's PSI is unbounded above and the
+  clamp saturated precisely in the high-strain regime the tool exists to warn about (a floor
+  at 0 is retained).
+- ISO 7933:2004 environmental validity bounds (ta 15–50 °C, pa ≤ 4.5 kPa, Tr − Ta ≤ 60 °C,
+  va ≤ 3 m/s, Icl 0.1–1.0 clo) are now checked; an out-of-scope input raises an "extrapolated"
+  note per violated bound instead of silently returning a "validated" result.
+
+Behavioural safety fixes:
+
+- Applying pre-cooling no longer reverts sport's dose-based flags to peak-crossing semantics,
+  and it now recomputes the minutes-above-threshold dose from the cooled curve — a protective
+  intervention can no longer raise a flag.
+- "CONDITIONS SAFE" can no longer print when a core-temperature flag has fired: the message
+  ladder now keys off the core flags (caution / warning / danger / ceiling), not the WBGT band
+  alone.
+- The 42 °C model ceiling — the strongest signal the engine can emit — now forces a cancel and
+  can no longer be masked by a green WBGT band.
+- The day-scan strip now uses the INDOOR WBGT model for indoor scenarios (Tg ≈ Ta, no solar
+  load), matching the assessment beside it, instead of calling the outdoor sensor with solar
+  zeroed.
+
+### Documentation
+
+- The fabricated Annex F benchmark and its miscitation were removed from the docs, and the
+  v1.1.0 conclusion that "Ioannou et al. (2019)" was a fabricated citation is **retracted**:
+  that was a false negative — two dead citation records proved the *records* wrong, not the
+  *work* non-existent. The paper is real (*Ind Health* 57(6):711–720, DOI
+  10.2486/indhealth.2018-0216) and is itself a PHS validation against Annex F
+  (`docs/REFERENCES.md` §4.5).
+- A full completeness audit is recorded in **`docs/AUDIT_2026-07.md`**.
+
 ## [1.1.0] — 2026-07-14
 
 A correctness and honesty release. **Numbers you obtained from v1.0.0 have changed.**

@@ -373,115 +373,98 @@ The ISO 7933 heat balance assumes steady-state moisture transport through clothi
 
 ## 5. ISO 7933 Annex F Validation
 
-> ### ⚠ Two things must be read before any number in this section is used
->
-> **(1) The reference column's provenance is fabricated, and its values are therefore UNVERIFIED.**
-> v1.0 attributed the ISO reference outputs to *"Ioannou et al. (2019) Table 3"*. **No such paper exists** (§17). The scenario *inputs* below are consistent with ISO 7933:2004 Annex F, but **the reference Dlim values (480 / 480 / 130 / 240 / 125) were inherited from the predecessor on the authority of a citation that does not exist, and HeatSafe has not checked them against the standard itself.** They are reproduced here **only** so the discrepancy is visible; they must be re-verified against a copy of ISO 7933:2004 Annex F before publication. **This is a blocking item.** Until then, every Δ in this section is a delta against an unverified benchmark.
->
-> **(2) The numbers below were REGENERATED after the v1.1.0 vapour-pressure fix, and they differ substantially from v1.0's.** The v1.0 validation was itself corrupted by the unit bug: the test carried its own copy of the buggy constant, so the error cancelled inside the test helper while the Tre engine silently received air **~25 % drier than Annex F specifies** (§15). **Every figure in the v1.0 version of this section was wrong.** Do not cite them.
+> **Status: verified and bit-exact.** As of v1.2.0 this section reproduces ISO 7933:2004
+> Annex F **from the printed standard**, and the worker engine matches the standard's own
+> Annex E reference program to **0.0000 °C** on all ten cases. The fabricated benchmark that
+> occupied this section through v1.1.0 (five cases attributed to a non-existent
+> "Ioannou et al. 2019 Table 3", with two scenarios run at an impossible M = 300 W/m²) has
+> been removed in full. See §17 for the audit that exposed it and the correction to that
+> audit's own over-reach (the Ioannou paper is real — *Ind Health* 57(6):711–720,
+> DOI 10.2486/indhealth.2018-0216 — it was **miscited**, not invented; §5 never depended on it).
 
-### 5.1 Reference Scenarios
+### 5.1 The genuine Annex F reference set
 
-ISO 7933:2004 Annex F defines 5 reference scenarios for software validation of the PHS model.
+ISO 7933:2004 Annex F publishes **ten** validation cases (not five), each with the full input
+vector and four published outputs: rectal temperature at 480 min, total water loss, and the
+three exposure limits (Dlim on Tre, and the 50 % / 95 % water-loss limits). The reference
+subject is **75 kg, 1.80 m**, so A_Du = 0.202·75^0.425·1.80^0.725 = **1.93787 m²** — the standard
+derives this internally; it is *not* the round 1.8 m² the predecessor assumed, and the 7.7 %
+error in that assumption was itself masking a compensating bug (see §5.3).
 
-Standard person: 70 kg, BSA = 1.8 m², non-acclimatized worker.
+Annex F specifies vapour pressure Pa (kPa); the engine takes RH. Each case's RH is obtained by
+inverting the **same** saturation formula the engine uses, so the vapour pressure the engine
+actually sees lands on the standard's value exactly.
 
-**Input parameters:**
+| # | Accl | Posture | Ta | Tr | Pa (kPa) | Va | M (W/m²) | Icl | Walk |
+|---|------|---------|----|----|----------|----|----------|-----|------|
+| 1 | yes | standing | 40 | 40 | 2.5 | 0.3 | 150 | 0.5 | — |
+| 2 | yes | standing | 35 | 35 | 4.0 | 0.3 | 150 | 0.5 | — |
+| 3 | yes | standing | 30 | 50 | 3.0 | 0.3 | 150 | 0.5 | — |
+| 4 | no  | standing | 28 | 58 | 3.0 | 0.3 | 150 | 0.5 | — |
+| 5 | no  | sitting  | 35 | 35 | 3.0 | 1.0 | 150 | 0.5 | — |
+| 6 | yes | sitting  | 43 | 43 | 3.0 | 0.3 | 103 | 0.5 | — |
+| 7 | no  | standing | 35 | 35 | 3.0 | 0.3 | 206 | 0.5 | — |
+| 8 | no  | standing | 34 | 34 | 3.0 | 0.3 | 150 | 1.0 | — |
+| 9 | yes | standing | 40 | 40 | 3.0 | 0.3 | 150 | 0.4 | — |
+| 10| yes | standing | 40 | 40 | 3.0 | 0.3 | 150 | 0.4 | 1 m/s @ 90° |
 
-| Scenario | Ta (°C) | Tr = Tg (°C) | Pa (kPa) | Va (m/s) | M (W/m²) | Icl (clo) |
-|----------|---------|-------------|---------|---------|---------|---------|
-| 1 | 40 | 40 | 2.5 | 0.3 | 100 | 0.5 |
-| 2 | 35 | 35 | 4.0 | 1.0 | 150 | 0.5 |
-| 3 | 50 | 50 | 3.0 | 0.5 | 150 | 0.5 |
-| 4 | 40 | 40 | 2.5 | 0.3 | 300 | 0.5 |
-| 5 | 40 | 40 | 2.5 | 0.3 | 300 | 1.0 |
+Every case runs at M = 103, 150 or 206 W/m². **No Annex F case runs at 300 W/m².** The
+predecessor's two 300 W/m² scenarios came from reading ISO's whole-body **300 W** (= 300/1.8 ≈
+167 W/m²) as an area-normalised flux — the single misreading that made its benchmark
+physically impossible (its Scenario 4 demanded 8 h of safety from an uncompensable load).
 
-**Reference outputs as inherited — PROVENANCE UNVERIFIED (see the warning above):**
+### 5.2 Published outputs (from the printed standard)
 
-| Scenario | Dlim_sw (min) | Dlim_re (min) | Limiting factor |
-|----------|---------------|---------------|----------------|
-| 1 | 480 | 480 | Neither (safe for 8h) |
-| 2 | 480 | 480 | Neither (safe for 8h) |
-| 3 | 480 | 130 | Core temperature |
-| 4 | 240 | 480 | Sweat accumulation |
-| 5 | 125 | 480 | Sweat accumulation (heavy clothing) |
+| # | Tre@480 (°C) | Water loss (g) | Dlim,Tre (min) | Dlim,50 (min) | Dlim,95 (min) |
+|---|--------------|----------------|----------------|---------------|---------------|
+| 1 | 37.5 | 6168 | 480 | 439 | 298 |
+| 2 | 39.8 | 6935 | 74  | 385 | 256 |
+| 3 | 37.7 | 7166 | 480 | 380 | 258 |
+| 4 | 41.2 | 5807 | 57  | 466 | 314 |
+| 5 | 37.6 | 3892 | 480 | 480 | 463 |
+| 6 | 37.3 | 6763 | 480 | 401 | 271 |
+| 7 | 39.2 | 7236 | 70  | 372 | 247 |
+| 8 | 41.0 | 5548 | 67  | 480 | 318 |
+| 9 | 37.5 | 6684 | 480 | 407 | 276 |
+| 10| 37.6 | 5379 | 480 | 480 | 339 |
 
-Where:
-- **Dlim_sw**: duration until cumulative sweat loss exceeds 1.0 kg/m² × BSA
-- **Dlim_re**: duration until rectal temperature Tre exceeds 38 °C (the ISO 7933 criterion)
-- 480 = limit not reached within an 8-hour shift
+### 5.3 Validation results — bit-exact
 
-### 5.2 Pa Conversion to RH for Our Model
+Run: `pytest tests/test_iso_annex_f.py -v`
 
-ISO scenarios specify vapour pressure Pa (kPa); the model takes RH (%). We back-calculate the RH that reproduces the target Pa through our own saturation formula:
+HeatSafe's worker engine reproduces the ISO 7933 Annex E reference program (transcribed
+line-for-line into `tests/iso7933_annex_e_reference.py` and pinned to Annex F within the
+standard's own tolerances) to **max |ΔTre| = 0.0000 °C across all ten cases**, and Dlim,Tre
+**exactly** on every case that crosses 38 °C.
 
-`RH = Pa_iso / P_sat(Ta) × 100`
+This required two coupled fixes that could only be made together — the hallmark of a
+cancelling pair:
 
-**These values changed in v1.1.0.** With the corrected Antoine factor (§2.1), P_sat is 1.3332× lower than v1.0 computed it, so the RH required to hit the specified Pa is correspondingly **higher**:
+- **A_Du = 1.93787 m², not 1.8 m².** The reference person's DuBois area sits in the
+  denominator of the body's specific heat, so a 7.7 %-too-small area gave 7.7 % too much
+  thermal inertia and pushed every Dlim **late**.
+- **sp_heat = 57.83, not 58.15**, and the Tre series thresholded **raw**, not rounded. Each of
+  these was worth about ∓1 min and pushed the other way.
 
-| Scenario | Ta | Pa_iso | P_sat (corrected) | **RH used (v1.1.0)** | ~~P_sat (v1.0, buggy)~~ | ~~RH used (v1.0)~~ |
-|----------|----|--------|-------------------|----------------------|-------------------------|--------------------|
-| 1 | 40 °C | 2.5 kPa | 7.38 kPa | **33.9 %** | ~~9.83~~ | ~~25.4 %~~ |
-| 2 | 35 °C | 4.0 kPa | 5.62 kPa | **71.1 %** | ~~7.50~~ | ~~53.4 %~~ |
-| 3 | 50 °C | 3.0 kPa | 12.33 kPa | **24.3 %** | ~~16.44~~ | ~~18.2 %~~ |
-| 4 | 40 °C | 2.5 kPa | 7.38 kPa | **33.9 %** | ~~9.83~~ | ~~25.4 %~~ |
-| 5 | 40 °C | 2.5 kPa | 7.38 kPa | **33.9 %** | ~~9.83~~ | ~~25.4 %~~ |
+Fixing any one alone made Annex F agreement *worse*, which is exactly how such a pair hides.
+They were corrected in a single commit; the result is exact agreement.
 
-This makes `_pa(ta, rh)` return exactly 2.5 / 4.0 / 3.0 kPa **and** makes the Tre engine — which always used a correct saturation formula — see the same air. **In v1.0 it did not: the two disagreed, and every Annex F scenario ran ~25 % drier than the standard specifies.** The scenarios became faithful to ISO 7933 only after the fix.
+**What "bit-exact" does and does not prove.** It proves HeatSafe **implements** ISO 7933:2004
+correctly — the PHS equations, the reference program, and Annex F all agree to the last digit.
+It does **not** prove the ISO model itself predicts a given individual's core temperature; that
+is a property of the standard, validated by its authors against 672 field and laboratory
+observations (Malchaire et al. 2001), not something HeatSafe can establish. HeatSafe carries
+no independent validation against measured human core temperature, and the paper must say so
+(see §18 and `docs/MODEL_CARD.md`).
 
-### 5.3 Validation Results
+### 5.4 The exposure limit HeatSafe reports
 
-Run: `pytest tests/test_iso_validation.py -v -s`
+For the ISO modes, the reported "safe exposure" is the earliest of ISO's own three limits:
+Dlim on Tre (rectal temperature reaches the standard's 38.0 °C criterion) and the two
+water-loss limits, Dmax50 = 7.5 % and Dmax95 = 5 % of body mass. The water-loss accumulation
+uses ISO's own expression (SWtot·2.67·A_Du/1.8/60, in grams). This replaces the predecessor's
+invented dehydration tiers for the ISO modes.
 
-**All figures below are the v1.1.0 post-fix output**, regenerated from the code as it stands. Worker mode uses the ISO 7933 Tre model.
-
-Standard person: 70 kg, BSA = 1.8 m², non-acclimatized worker.
-Dlim_re threshold: Tre ≥ 38 °C. Dlim_sw threshold: cumulative sweat ≥ 1.8 L (1.0 kg/m² × BSA).
-
-| Sc | Ta (°C) | Va (m/s) | M (W/m²) | Icl (clo) | Pa (kPa) | RH used | Dlim_sw ours | Dlim_sw ref* | Δ | Dlim_re ours | Dlim_re ref* | Δ |
-|----|---------|---------|---------|---------|---------|---------|-------------|------------|---|-------------|------------|---|
-| 1 | 40 | 0.3 | 100 | 0.5 | 2.5 | 33.9 % | 163 min | 480+ | **−317** | 480+ | 480+ | = |
-| 2 | 35 | 1.0 | 150 | 0.5 | 4.0 | 71.1 % | 163 min | 480+ | **−317** | 480+ | 480+ | = |
-| 3 | 50 | 0.5 | 150 | 0.5 | 3.0 | 24.3 % | 163 min | 480+ | **−317** | **23 min** | 130 min | **−107** |
-| 4 | 40 | 0.3 | 300 | 0.5 | 2.5 | 33.9 % | 152 min | 240 min | **−88** | **15 min** | 480+ | **−465** |
-| 5 | 40 | 0.3 | 300 | 1.0 | 2.5 | 33.9 % | 152 min | 125 min | **+27** | **14 min** | 480+ | **−466** |
-
-\* Reference column provenance is **unverified** — see the warning at the head of §5.
-"480+" = limit not reached in an 8-hour shift. Negative Δ = HeatSafe flags sooner (more conservative).
-
-**Initial heat balance at minute 1 (v1.1.0, corrected vapour pressure):**
-
-| Sc | Ereq (W/m²) | Emax (W/m²) | wreq | Tsk₀ (°C) | Tre₀ (°C) |
-|----|------------|------------|------|-----------|-----------|
-| 1 | 149.2 | 127.9 | **1.000** | 34.30 | 37.01 |
-| 2 | 155.9 | 91.3 | **1.000** | 34.28 | 37.01 |
-| 3 | 319.2 | 131.8 | **1.000** | 34.60 | 37.01 |
-| 4 | 337.0 | 130.9 | **1.000** | 34.53 | 37.03 |
-| 5 | 343.8 | 95.8 | **1.000** | 34.55 | 37.03 |
-
-### 5.4 Expected and Observed Differences
-
-**The vapour-pressure fix made this comparison worse-looking, and that is the honest result.** With Emax no longer inflated ~33 %, `wreq` now pins at its 1.0 ceiling in **all five** scenarios — including Scenario 1 (M = 100 W/m²), which the reference calls safe for a full 8-hour shift. HeatSafe now judges every Annex F scenario to be at or beyond full skin wettedness from minute 1. Under the buggy constant, S1 and S2 reported wreq of 0.72 and 0.76 and looked comfortably compensable. **The tool used to agree with the reference partly because it was wrong.**
-
-| Source of difference | Observed effect |
-|---------------------|-----------------|
-| Pa back-calculation (corrected) | Pa_ours = Pa_iso exactly, **and** the Tre engine now sees the same air — which was not true in v1.0 |
-| wreq = 1.000 in all 5 scenarios | HeatSafe's Emax is markedly lower than the reference implementation's. Cause is **not** yet established; the coefficient deviations of §1.1 (Lewis ratio, fixed hr = 4.0, dropped low-wind hc branch, ASHRAE-form Emax, non-ISO SWreq equation) are the prime suspects. **Open.** |
-| Dlim_sw far shorter than reference in S1–S3 (163 vs 480 min) | HeatSafe's sweat model reaches the 1.8 L water-loss bound in under 3 h where the reference reaches it in none. A large, unexplained divergence — **not a "conservatism" result to be proud of until its cause is known.** |
-| S4/S5 identical Dlim_sw (152 min) | SWmax = 250 W/m² binds from minute 1 in both, so the effective sweat rate is the same and **clothing has no effect on sweat accumulation** (the reference separates them: 240 vs 125 min). A documented structural limitation. |
-| S5 Dlim_sw *longer* than reference (+27 min) | The one case where HeatSafe is **less** conservative than the reference. Same root cause: SWmax saturation erases clothing sensitivity. |
-| S3–S5 Dlim_re much shorter (23 / 15 / 14 min) | The ISO Tre model rises far faster than the reference at these loads. |
-| Emax remains clothing-sensitive | S5 = 95.8 vs S4 = 130.9 W/m² — evaporative resistance is captured, so the S4/S5 Dlim_sw tie is a *sweat-ceiling* artefact, not an Emax failure |
-
-**Overall conclusion — restated honestly.** HeatSafe is more conservative than the (unverified) reference on Dlim_re in every scenario, and on Dlim_sw in four of five. For a safety screen, erring toward earlier flags is the tolerable direction of error. **But the size of the divergence — an entire 8-hour shift on Dlim_sw for S1–S3, and wreq pinned at 1.0 everywhere — is too large to be waved through as "appropriate conservatism".** It indicates that HeatSafe's heat balance is materially different from the ISO reference implementation's, not merely a shade safer.
-
-v1.0 closed this section by declaring the conservatism "appropriate and desirable". That conclusion rested on figures produced under the vapour-pressure bug and on a benchmark whose citation was fabricated. **Both supports are gone.** Two things must happen before this section can be used in a paper:
-1. Re-verify the reference Dlim column against ISO 7933:2004 Annex F itself.
-2. Explain the Emax / Dlim_sw divergence. If it traces to the §1.1 coefficient deviations, either adopt the ISO coefficients or defend each deviation on its merits.
-
-These are tracked in `docs/DECISIONS.md`.
-
----
 
 ## 6. Population Stratification Methodology
 

@@ -6,7 +6,7 @@ Fixing any of them **changes model output**.
 Provenance: HeatSafe descends from a predecessor project (RegulHeat) built with LLM assistance. A
 v1.1.0 audit of 281 scientific claims found 190 defects, 34 of them fabricated citations. The
 labelling was remediated in v1.1.0 (see `docs/REFERENCES.md`). **v1.2.0 fixed the numbers below the
-line.** What remains open is listed after.
+line.** What remains open is summarised after and enumerated in full in `docs/AUDIT_2026-07.md`.
 
 ## How to read the "direction" column
 
@@ -232,12 +232,19 @@ It was masked before v1.2.0 by the D-05 double-count, which pushed the other way
 partially cancelling.  `compute_iso_tre` now takes a `state` dict and carries all six.
 Breaks now *lower* the peak by 0.47 °C, and each break visibly unloads the core.
 
-## D-08 · PSI clamped at 10 — **FIXED**
+## D-08 · PSI clamped at 10 — **FIXED** *(now fixed in the LIVE index too)*
 
 Moran (1998) does not cap the PSI.  The clamp meant the further past the scale a subject went,
 the more the index under-stated them — the error grew exactly where the danger did, and PSI 10
 and PSI 16 reported identical.  Upper cap removed; the floor at 0 stays (a negative strain
 index is meaningless).
+
+Until this pass the cap had only been removed from the **dead** `physiological_strain_index`; the
+**live** `thermal_strain_index` (the sport "thermal strain 0–10" tile the user actually sees) was
+still clamped at 10, which saturated it exactly at the 39.5 °C CAUTION rung — a 40.5 °C athlete and
+a 39.5 °C one reported identical, the same defect the clamp was removed for.  The live function is
+now unclamped above (`psi.py`; floor at 0 kept) and the dead `_clamp()` helper is removed, so FIXED
+is now true of the index on screen, not only of unreachable code.
 
 ## D-14 · ISO's low-wind convective branch was dropped — **FIXED**
 
@@ -277,87 +284,170 @@ The ISO modes keep threshold-CROSSING flags, deliberately: ISO 7933's own criter
 crossing (Dlim is the time Tre first reaches 38 °C), so requiring a dwell time there would
 depart from the standard being implemented.
 
+## The ISO validation benchmark — VERIFIED, bit-exact — **FIXED** *(was the "BLOCKING FOR PUBLICATION" item)*
+
+The predecessor shipped a five-case "ISO 7933:2004 Annex F" benchmark
+(`tests/test_iso_validation.py`: M = 100/150/150/300/300 W/m², Dlim = 480/480/130/240/125 min) that
+no one had checked against a primary source. It was not merely unverified — it was **fabricated and
+physically impossible**: the five input tuples match no case in any edition of Annex F, two of them
+(M = 300 W/m², Icl 0.5) sit at w_req > 1 where 480 min is unreachable, and the outputs 130/240/125
+min appear in no Annex F column. That is the "16 min vs 480" gap this section used to call the single
+most important open item — the reference was wrong, not the engine.
+
+**Now closed.** ISO 7933:2004 Annex F has been read from the printed standard. The genuine 10-case
+table (its inputs and its published Tre and Dlim columns) is checked in as
+`tests/iso7933_annex_e_reference.py`, and `iso_tre.py` reproduces ISO's own **Annex E reference
+program bit-exactly — 0.0000 °C on all ten cases**, inside the standard's own ±0.1 °C / ±1 %
+tolerances. Pinned by `tests/test_iso_annex_f.py`. The fabricated table is retracted; the bit-exact
+agreement is the strongest validation claim the project can make, and it is real. SCIENCE_LOG.md §5
+has been rewritten to match, with the old fabricated table kept only in the integrity record,
+labelled retracted.
+
+## D-05 · `e_req` omitted the `− dStoreq` storage term — **FIXED** *(was: under-reports danger)*
+
+ISO 7933:2004 eq (9) forms the required evaporation with the equilibrium heat-storage term
+subtracted: `Ereq = M − dStoreq − W − Cres − Eres − C − R`. `iso_tre.py` dropped `− dStoreq`,
+leaving `e_req` high through the transient so the core warmed faster than ISO over roughly the first
+~30 min (the term → 0 at steady state, so long exposures were largely spared). It was a prime
+suspect for the old Dlim divergence. `iso_tre.py` now subtracts it
+(`e_req = met_wm2 − d_stored_eq − wme_wm2 − c_res − e_res − convection − radiation`), and
+`dStorage = Ereq − Ep + dStoreq` adds it back in the storage step exactly as the standard does —
+together the standard's treatment, not a double count. This is part of what makes the Annex E
+reproduction bit-exact.
+
+## D-06 · `sp_heat` reused the MET constant, not ISO's specific heat — **FIXED**
+
+`sp_heat = 58.15 · kg / A_Du` reused the MET→W/m² conversion constant (58.15) as the body's specific
+heat. ISO 7933:2004's reference program uses **57.83** (as does pythermalcomfort v2.x), giving
+~0.55 % too much thermal inertia — Dlim landed ~1 min late. Now `sp_heat = 57.83 · kg / A_Du`. The
+error had been partly hidden by cancelling against the missing dStoreq term (D-05); correcting both
+is what closed the residual.
+
+## The ISO exposure limit (Dlim) now uses ISO's own criteria — **FIXED** *(was: under-reports danger)*
+
+For the ISO modes, `assess._compute_timeline` reported "safe minutes" as the time to the tool's own
+**39.0 °C danger rung** and bounded water loss by an invented dehydration tier — so it printed ~27 min
+where ISO 7933 gives ~15. ISO 7933:2004's Dlim is the earliest of (a) Tre reaching **tre,max =
+38.0 °C** and (b) body-water loss reaching **Dmax95 = 5 % of body mass**. The timeline now reports
+exactly that: `dlim_core = t_caution` (the 38.0 °C rung) and `dlim_water` at `0.05 · weight_kg`, with
+Dmax50 = 7.5 % reported for reference, taking the minimum. A new `dlim_basis` field marks the ISO
+modes `"iso7933"` and sport `"heatsafe_screen"`, so sport's core-only, danger-rung limit is never
+implied to be ISO's. The invented dehydration tiers now feed only the risk **label**, not the
+exposure limit (the tier numbers themselves remain unsourced — see STILL OPEN).
+
+## Precooling could RAISE the alarm — **FIXED** *(was: over-reports danger under a protective intervention)*
+
+`assess._reeval_core` recomputed sport's flags as `any(t >= threshold)` — the peak-crossing rule
+v1.2.0 replaced with a dose rule — and left `minutes_above_*` describing the pre-transform curve.
+Because it runs inside `_apply_precooling`, turning ON pre-cooling (which LOWERS the predicted peak)
+could flip `tre_danger` / `cancel_activity` ON, and the displayed dose then contradicted the displayed
+curve. `_reeval_core` now recomputes `minutes_above_*` from the mutated series and derives sport's
+flags with the dwell rule (`≥ _DOSE_MIN_MINUTES`), so a protective intervention can only lower or
+leave unchanged each flag.
+
+## "CONDITIONS SAFE" could print over a fired core-temp flag — **FIXED** *(was: under-reports danger)*
+
+`recommendations.py`'s cancel rule was `risk == "BLACK" or tre_danger`, so a run whose core-temp
+trajectory ran off the top of the model's domain (`tre_ceiling_reached`) but under a green WBGT band
+could still print "CONDITIONS SAFE". The cancel rule now includes `tre_ceiling_reached`
+(`cancel = risk == "BLACK" or tre_danger or tre_ceiling_reached`), and the safe-conditions message
+can no longer be emitted once any core-temperature flag has fired.
+
+## Indoor day-strip used the OUTDOOR WBGT — **FIXED** *(was: over-reports danger indoors)*
+
+`browser.day_scan_dict` called `compute_wbgt_outdoor` for every hour regardless of the `outdoor`
+flag, so the day strip disagreed with the assessment on the same inputs and applied solar/globe
+loading to indoor scenarios. It now calls `compute_wbgt_indoor` when `outdoor` is false.
+
+## ISO 7933's environmental validity bounds are now checked — **FIXED** *(was: under-reports danger)*
+
+`assess._envelope_notes` checked only metabolic rate against the mode band, so a hot, humid, windy,
+heavily-clothed run could sit far outside ISO 7933:2004 Annex A's domain and still be badged
+"validated". It now also checks the environmental bounds — ta 15–50 °C, va ≤ 3 m/s, tr − ta ≤ 60 °C,
+pa ≤ 4.5 kPa, Icl 0.1–1.0 clo — and emits a note per violated bound. (AUDIT_2026-07.md records
+further domain gaps still to close, e.g. the per-segment rest-block floor and the globe-override
+tr − ta path.)
+
 ---
 
 # ⚠ STILL OPEN
 
-## BLOCKING FOR PUBLICATION — the ISO validation benchmark is unverified
+**The full, current open set lives in `docs/AUDIT_2026-07.md`** — the 2026-07 completeness audit,
+130 findings deduped by file:line, each independently verified against the source before inclusion.
+That document **supersedes the stale "STILL OPEN" tables this file used to carry.** Those tables
+re-listed as OPEN seven defects the same file had already marked FIXED — D-04, D-05, D-06, D-08,
+D-14, D-16, D-17 — plus the sport peak-crossing boolean and the obsolete Annex F "BLOCKING FOR
+PUBLICATION" item. Every one of those is FIXED (above); the self-contradiction is gone. **Do not
+re-derive the open list here.** AUDIT_2026-07.md is the single current source.
 
-`tests/test_iso_validation.py` compares HeatSafe against five Annex F Dlim reference values
-(`_ISO_REFERENCE`). **Those values have never been checked against a primary source.**
+> **Overlap caveat.** AUDIT_2026-07.md was compiled during this same v1.2.0 window, and a handful of
+> its findings were closed *after* it was written: the ISO Dlim now binding at 38.0 °C / Dmax95,
+> `_reeval_core`'s dose flags under precooling, the live PSI clamp, the `tre_ceiling_reached` cancel
+> rule, the indoor day-strip, and the ISO environmental validity-bound checks — all FIXED above.
+> Verify any AUDIT item against the current source before acting on it.
 
-They were inherited from the predecessor under a citation that pointed at the wrong journal. **A
-correction to the v1.1.0 audit:** that audit classified *Ioannou et al. (2019)* as FABRICATED. It is
-not — it is **miscited**. The real paper is **Ioannou LG, Tsoutsoubi L, Mantzios K, Flouris AD (2019),
-"A free software to predict heat strain according to the ISO 7933:2018", *Ind Health* 57(6):711–720,
-DOI 10.2486/indhealth.2018-0216** (PMID 30918161, verified on PubMed). It is the FAME Lab PHS
-Calculator paper and it *does* simulate the five Annex F scenarios — so it is a plausible source for
-what it was cited for. Its tables could not be read from the PMC full text, and ISO 7933:2004 Annex F
-itself is paywalled.
+What belongs in *this* register — the numeric decisions — is only the subset where a **shipped
+number** is still unsourced or wrong. Briefly, deferring detail to AUDIT_2026-07.md:
 
-**Until someone opens Annex F and confirms those five numbers, every Δ in the validation table is a
-delta against an unconfirmed benchmark.** Do not put that table in a paper.
+## Numbers still unsourced or wrong
 
-**And the divergence is large.** Against the (unverified) reference, HeatSafe's `Dlim_re` is **16 min
-vs 480** for scenario 4 (Ta 40 °C, M 300 W/m², Icl 0.5). That gap **predates v1.2.0** (it was 15 min
-before) and traces to D-04/D-05 below, not to anything changed in this pass. Either the model is badly
-over-predicting core-temperature rise in uncompensable heat, or the reference column is wrong. **Both
-possibilities must be closed out before publication.** This is the single most important open item.
+- **D-07 · MET ceiling** (`met.py`) — the Heavy/Very-heavy rows reach 9–11 MET (524–640 W/m²), above
+  ISO 7933 PHS's **450 W/m²** validity ceiling. `_envelope_notes` now emits an "extrapolated" note
+  when M exceeds the mode's `m_max` (worker 450), so the engine no longer runs silently out of domain
+  — but the table values themselves are unchanged and carry no source.
+- **D-10 · Tre clamped at 42.0 °C** (`iso_tre.py` `_TRE_CEILING`) — HeatSafe's own guard, no published
+  basis; ISO 7933 has no such ceiling. A run that reaches the clamp is under-reporting.
+- **D-18 · Acclimatisation offset double-counts** (`risk.py` `ACCLIMATATION_OFFSET` = −5/−2/0/+3 °C)
+  — `get_adjusted_limit` already selects ISO 7243's non-acclimatised column, then the offset is
+  subtracted on top, so a non-acclimatised worker's WBGT limit lands ~4 °C below ISO's. The UI then
+  labels the result "ISO 7243 limit for this workload" (`ResultPanel.tsx`) — a systematic bias and a
+  provenance overstatement in one string.
+- **Sedentary SWmax = 200 W/m²** (`phs.py`) — HeatSafe's own. ISO 7933 never goes below 250 and always
+  applies the ×1.25 acclimatisation bonus, so sedentary mode both floors sweating below the standard
+  and makes acclimatisation worthless — and, being a *ceiling*, it truncates every downstream
+  water-loss number in the anti-conservative direction.
+- **`fluid_intake_l = 0.8 × total_sweat_l`** (`assess.py`) — the 0.8 has no source.
+- **`_DEHYDRATION_THRESHOLDS`** (`phs.py`) — all nine numbers, and the idea of grading them by
+  acclimatisation, are HeatSafe's own. As of v1.2.0 they drive only the dehydration-risk **label**;
+  the Dlim water-loss limb now uses ISO's Dmax95 (see FIXED, above). The label numbers stay unsourced.
+- **`_DEFAULT_CZA = 0.77`** (`wbgt.py`) — HeatSafe's own default solar-zenith cosine for manual solar
+  entry; no standard defines one, and it is now load-bearing for **both** the globe and the wick.
+  Prefer supplying a real solar zenith angle.
+- **±0.3 °C uncertainty band** (worker/sedentary core-temp chart) and **±0.5 °C** (sport) — HeatSafe's
+  own, unpublished; a single hard-coded scalar per mode, nothing propagated.
+- **Sport-ladder citations** — the rungs 40.0 °C (ACSM) and 40.5 °C (NATA/IOC) are cited EHS criteria,
+  but 39.5 °C (top of routine competition), the use of the triad as a *screening* instrument (D-02),
+  the sport clothing add-ons and the sport `dur_max = 60` are HeatSafe's own and unsourced.
+- **Recommendation magnitudes** — the pace-cut / rest-break amounts (D-09 fixed only their ORDER, not
+  their values) and `recommendations.py`'s pre-hydration advice (superseded 1996 ACSM guidance quoted
+  under the 2007 citation that replaced it) remain unsourced.
+- **`risk.py` composite score and basis string** — the risk-score weighting and the "ISO 7243 limit"
+  basis label (see D-18) are display / labelling defects.
 
-## TIER 1 — Under-reports danger (fix raises reported strain)
+## Caveats that are not numbers but must not regress
 
-| ID | Location | Is | Should be | Note |
-|---|---|---|---|---|
-| D-04 | `phs.py` `re_cl = 0.0168·Icl` | source unidentified | ISO forms `R_t,dyn` from `i_m,st = 0.38` (≈0.024) | **Now the highest-priority numeric item.** Low resistance inflates Emax. Combined with the Emax expression below, `phs.py`'s Emax runs ~38 % *below* ISO's (128 vs ~208 W/m² at Annex F scenario 1) — so the *displayed* wreq/sweat diagnostics disagree with the engine that actually drives Tre. Two Emax values in one mode. |
-| D-05 | `iso_tre.py` | `e_req` omits `− d_stored_eq` | ISO 7933:2004 subtracts it | Missing term leaves `e_req` high and the core warms faster than ISO over the first ~30 min. **A prime suspect for the Dlim_re divergence above.** |
-| D-06 | `iso_tre.py` | `sp_heat = 58.15·kg/BSA` | 57.83 (ISO reference program) | 0.55 % too much thermal inertia. |
-| D-07 | `met.py` | Heavy/Very-heavy = 9.0–11.0 MET (524–640 W/m²) | ISO 7933 PHS is only valid to **450 W/m²** | Above the engine's own validity ceiling. |
-| D-08 | `psi.py` | strain index clamped at 10.0 | Moran (1998) does **not** clamp | Extreme cases silently truncated. |
-| D-10 | `gagge.py`, `iso_tre.py` | Tre clamped at 42.0 °C | no published basis | A run that hits the clamp is under-reporting. |
-
-## TIER 2 — Over-reports danger (fix lowers reported strain)
-
-| ID | Location | Is | Should be |
-|---|---|---|---|
-| D-14 | `phs.py` `_hc` | `8.7·va^0.6` at all wind speeds | ISO: `3.5 + 5.2·va` for va ≤ 1 m/s. Low-wind branch dropped. Shared with `effort.py`. |
-| D-16 | `clothing.py` | default ensemble `icl = 0.5` | ASHRAE 55: shorts + short-sleeve shirt = **0.36** |
-| D-17 | `clothing.py` | impermeable `wbgt_addon = 12.0` | ISO 7243 Table F.1: single-layer vapour barrier = **10–11** |
-| D-18 | `risk.py` | acclimatisation offset **double-counts** | ISO 7243's 26 °C already *is* the non-acclimatised limit |
-
-## TIER 3 — Unsourced but structural
-
-- **`_DEFAULT_CZA = 0.77`** (`wbgt.py`) — HeatSafe's own default sun position for manual solar entry.
-  No standard defines one; Liljegren takes `cza` as a required input. It is **load-bearing for both
-  sensors** now (it drives the direct-beam projection on the globe *and* the wick), so manual-entry
-  results are more sensitive to it than before. Prefer supplying a real solar zenith angle.
-- **Sport mode flags on `np.any(core >= threshold)`** (`exercise.py`) — a **peak-crossing boolean**.
-  The EHS literature is unambiguous that outcome tracks **duration / degree-minutes above threshold**,
-  not peak (cooling below 39.2 °C within 30 min of collapse ≈ 100 % survival). **The instrument is
-  wrong regardless of where the line sits**, and moving the thresholds in D-02 did not address it.
-- **EHS is defined by CNS dysfunction *plus* hyperthermia.** Temperature alone diagnoses nothing. The
-  UI must never imply otherwise.
-- **Sedentary SWmax = 200 W/m²** — HeatSafe's own; ISO never goes below 250 and always applies the
-  ×1.25 acclimatisation bonus, so sedentary mode both floors sweating lower than the standard and makes
-  acclimatisation worthless.
-- **`fluid_intake_l = 0.8 × total_sweat_l`** — the 0.8 has no source.
-- **`_DEHYDRATION_THRESHOLDS`** — all nine numbers, and the idea of grading them by acclimatisation.
-
-## TIER 4 — Display / labelling only
-
-`risk.py` basis string; `recommendations.py` pre-hydration advice (currently the **superseded 1996**
-ACSM guidance quoted under the 2007 citation that replaced it); `solar.py` equation-of-time constant
-(faithful to NOAA, which itself propagates a known Spencer typo — worth ~0.004° of hour angle; **no
-change recommended**).
+- **EHS is CNS dysfunction *plus* hyperthermia.** Core temperature alone diagnoses nothing; the UI
+  must never imply a temperature crossing is a diagnosis.
+- **`solar.py` equation-of-time constant** is faithful to NOAA, which itself propagates a known
+  Spencer typo worth ~0.004° of hour angle. No change recommended; recorded for completeness.
 
 ---
 
 ## Suggested next order
 
-1. **Verify the Annex F reference values** against a copy of ISO 7933:2004. Blocking; everything
-   below is hard to judge without a trustworthy benchmark.
-2. **D-04 + D-05** — the Emax expression and the missing storage term. Together these are the most
-   likely explanation for the 16-vs-480-minute `Dlim_re` gap, and D-04 is why worker mode currently
-   carries **two different Emax values**.
-3. **D-14** — restore ISO's low-wind convective branch.
-4. **The sport peak-crossing boolean** — replace with degree-minutes. Independent of the thresholds.
-5. The rest of Tier 1/2 in whatever order suits.
+The v1.2.0 physics work is done and the ISO engine is bit-exact; what remains is documentation truth
+and the residual unsourced numbers. Work `docs/AUDIT_2026-07.md` in its own priority order
+(BLOCKING → MAJOR → MINOR). In brief:
+
+1. **Reviewer-facing documentation.** MODEL_CARD.md, REFERENCES.md and the UI strings still describe
+   the pre-v1.2.0 engine (stale threshold triads, the retracted Annex F benchmark, fabricated
+   citation strings such as "ISO 7243 Annex D" clothing and "per ISO 7933" Dlim). These are what a
+   reviewer reads first. (SCIENCE_LOG §5 has already been rewritten this pass.)
+2. **The remaining unsourced numbers above** — sedentary SWmax, fluid-intake 0.8, the dehydration
+   tiers, the ±0.3 band, and the sport-ladder framing.
+3. **The structural, output-moving items in AUDIT_2026-07.md** — the cooling-garment metabolic
+   channel, the remaining ISO validity-bound warnings, the rain-credit fractions, the skin-temp
+   [34, 35.5] clamp, the sweat 10-min lag and the sweat-saturation latch — each verified there.
+4. **External human validation** — the deepest open item: nothing in the repository compares against
+   a measured core temperature. The bit-exact Annex E/F result proves HeatSafe computes what ISO 7933
+   computes; it does not show ISO 7933 predicts a real person. See AUDIT_2026-07.md.

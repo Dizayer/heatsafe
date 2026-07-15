@@ -59,12 +59,14 @@ edition that does not exist cannot be a source.
 - The five-colour risk ladder. ISO 7243 gives one reference value per class — a binary
   below/above — with no graduated bands and no ±°C margins. HeatSafe's bands are its own (§5).
 
-**Known open defect against this standard:** ISO 7243 requires t_nw, the **natural** wet-bulb
-temperature (unaspirated wetted wick, exposed to the site's wind and radiation). HeatSafe's
-`compute_tnwb()` returns the **psychrometric** wet bulb of Stull (2011), which takes neither wind
-nor irradiance. Because t_nw carries 0.70 of the outdoor WBGT weight, roughly 70 % of the outdoor
-formula is blind to solar load and **outdoor WBGT is biased low — HeatSafe under-reports heat
-strain outdoors, worst in sun.** This is not fixed in v1.1.0. See `models/wbgt.py` and
+**Resolved in v1.2.0 (previously the single largest defect against this standard):** ISO 7243
+requires t_nw, the **natural** wet-bulb temperature (unaspirated wetted wick, exposed to the site's
+wind and radiation). Through v1.1.0 HeatSafe's `compute_tnwb()` returned the **psychrometric** wet
+bulb of Stull (2011), which takes neither wind nor irradiance; because t_nw carries 0.70 of the
+outdoor WBGT weight, roughly 70 % of the outdoor formula was blind to solar load and **outdoor WBGT
+read biased low, worst in sun.** `compute_tnwb()` now solves **Liljegren et al.'s (2008) wetted-wick
+energy balance** — taking wind, solar irradiance, the direct-beam fraction and the solar zenith angle
+— i.e. the natural wet bulb the standard actually requires. See `models/wbgt.py`, §2.3 and
 `docs/DECISIONS.md`.
 
 ### ISO 7933:2004 — Predicted heat strain (PHS)
@@ -90,18 +92,20 @@ throughout the source and the docs.
 
 **Does not support:**
 - **The three-tier caution/warning/danger ladder in any HeatSafe mode.** ISO 7933:2004 has *one*
-  criterion (Tre = 38.0 °C) and no triad. The worker triple (38.5 / 39.0 / 39.5 °C) was falsely
-  commented "# ISO 7933 occupational" in the predecessor. All three tiers sit **above** the
-  standard's single limit, so HeatSafe raises its first flag **later** than ISO 7933 would. The
-  38.5 °C figure is ACGIH's, and ACGIH permits it **only** for workers who are both medically
-  screened and heat-acclimatised, under supervision, with **measured** (not predicted) core
-  temperature — conditions HeatSafe cannot verify. Not changed in v1.1.0; see `docs/DECISIONS.md`.
-- Several coefficients in `models/phs.py` and `models/effort.py` that carry ISO's *shape* but not
-  ISO's *value*: `_LR = 16.5` (Gagge/ASHRAE Lewis relation; ISO uses 16.7), `_HR = 4.0 W·m⁻²·K⁻¹`
-  (a fixed linearisation HeatSafe chose; ISO solves Stefan–Boltzmann), the convective coefficient
-  (ISO's low-wind branch is dropped), the clothing area factor, the clothing evaporative
-  resistance, the Emax expression and the required-sweat-rate equation.
-  **`models/phs.py` must not be described as "ISO 7933 compliant."**
+  criterion (Tre = 38.0 °C) and no triad. The worker triple was falsely commented "# ISO 7933
+  occupational" in the predecessor, at **38.5 / 39.0 / 39.5 °C** — above the standard's single limit.
+  **v1.2.0 lowered it to 38.0 / 38.5 / 39.0 °C**, so the caution rung now coincides with ISO's 38.0 °C
+  limit (it no longer flags *later* than ISO). 38.5 °C is ACGIH's, permitted only for medically
+  screened, heat-acclimatised, supervised workers with **measured** core temperature — conditions
+  HeatSafe cannot verify — so it is used as a warning tier, not relabelled as ISO. The triad is still
+  HeatSafe's presentation layer (no standard publishes one); see `docs/DECISIONS.md`.
+- **Historical (all corrected in v1.2.0):** several coefficients in `models/phs.py` and
+  `models/effort.py` once carried ISO's *shape* but not ISO's *value* — `_LR = 16.5` (now **16.7**),
+  a fixed `_HR = 4.0 W·m⁻²·K⁻¹` (now the **Stefan–Boltzmann linearisation**), the dropped low-wind
+  convective branch (now **restored**), and the clothing/Emax/required-sweat-rate terms. Worker-mode
+  core temperature is now produced by the bit-exact `iso_tre.py` engine, and its evaporative/sweat
+  diagnostics are read from that same engine. **`models/phs.py`'s local heat balance (used only for
+  the non-ISO sedentary/sport modes) still must not be described as "ISO 7933 compliant."**
 - The `models/effort.py` sustainable-effort ceiling. ISO 7933:2004 has no "reduce your effort to
   X W·m⁻²" output and no STOP output; it caps exposure with a time (Dlim). The former claim that
   effort.py "inverts the ISO 7933 heat balance" was false.
@@ -323,18 +327,17 @@ of Applied Physiology* 95(6):2598–2603. https://doi.org/10.1152/japplphysiol.0
 Applied Meteorology and Climatology* 50(11):2267–2269. https://doi.org/10.1175/JAMC-D-11-0143.1
 > *[CrossRef: matches — J Appl Meteorol Climatol 50(11):2267–2269, 2011.]*
 >
-> **Supports:** the **psychrometric (thermodynamic)** wet-bulb temperature returned by
-> `models/wbgt.py::compute_tnwb`. The five regression coefficients are Stull's, unmodified. Fitted at
-> sea-level pressure over roughly −20…50 °C and 5…99 % RH. The `atan()` terms are in **radians** —
-> converting to degrees would multiply them by ~57.
+> **No longer used — replaced in v1.2.0.** Through v1.1.0 Stull's **psychrometric (thermodynamic)**
+> wet-bulb regression was what `models/wbgt.py::compute_tnwb` returned. That was **the single largest
+> defect in the tool**: Stull's function takes air temperature and humidity only — **neither wind nor
+> irradiance** — so it could not represent the **natural** wet bulb t_nw that ISO 7243 requires, which
+> carries **0.70 of the outdoor WBGT weight.** Measured on the old code, t_nw sat frozen as solar load
+> went from 0 to 1000 W·m⁻², and outdoor WBGT read **biased low, worst in sun.**
 >
-> **Does not support — and this is the largest open defect in HeatSafe:** this is **not the natural
-> wet bulb t_nw that ISO 7243 requires.** Stull's function takes air temperature and humidity only;
-> it takes **neither wind nor irradiance**, which are precisely what define the natural wet bulb.
-> Outdoors in sun and light wind the natural wet bulb runs **warmer**, and it carries **0.70 of the
-> WBGT weight**, so HeatSafe's outdoor WBGT is **biased low** and **under-reports risk, worst in the
-> sun.** (Liljegren et al. 2008 also publish a wick energy balance for t_nw; it is **not implemented**.)
-> Not fixed in v1.1.0 — see `docs/DECISIONS.md`.
+> **In v1.2.0 `compute_tnwb` was replaced by Liljegren et al.'s (2008) wetted-wick energy balance**
+> (next entry), which takes wind, irradiance, the direct-beam fraction and the solar zenith angle.
+> Stull's coefficients are **no longer in the code**; this entry is retained as the record of what was
+> removed and why. See `models/wbgt.py`.
 
 **Liljegren JC, Carhart RA, Lawday P, Tschopp S, Sharp R (2008).** Modeling the wet bulb globe
 temperature using standard meteorological measurements. *Journal of Occupational and Environmental
@@ -342,43 +345,52 @@ Hygiene* 5(10):645–655. https://doi.org/10.1080/15459620802310770
 > *[CrossRef: matches — J Occup Environ Hyg 5(10):645–655, 2008. Note the author list: Tschopp S
 > and Sharp R — **not** "Tharpe S, Thomas R", which the previous edition of this file printed.]*
 >
-> **Supports:** the **black-globe temperature only** (`models/wbgt.py::compute_tg`) — the full
-> energy-balance solve: longwave in/out, Ranz–Marshall convection, direct-beam shortwave projected by
-> solar zenith angle. It replaced the earlier linear approximation
-> `T_g = T_a + 25.5 + 0.98√S − 16·va^0.3`, which over-estimated the globe. Constants
-> (`SOLAR_CONST` 1367, `EMIS_GLOBE` 0.95, `ALB_GLOBE` 0.05, `EMIS_SFC` 0.999, `ALB_SFC` 0.45) are
-> Liljegren's, checked against the reference implementation.
+> **Supports both WBGT sensors** (`models/wbgt.py`): the **black-globe temperature** (`compute_tg`)
+> and, since v1.2.0, the **natural wet-bulb temperature** (`compute_tnwb`, replacing Stull above).
+> Liljegren is a **two-part model** — a full energy-balance solve on the black globe **and** on the
+> wetted wick (longwave in/out, Ranz–Marshall convection, direct-beam shortwave projected by solar
+> zenith angle) — and HeatSafe now transcribes **both** halves, function by function, from the paper's
+> reference implementation (Argonne `wbgt.c` / `wbgt.h`). The globe solve replaced an earlier linear
+> approximation `T_g = T_a + 25.5 + 0.98√S − 16·va^0.3` that over-estimated the globe. Constants
+> (`SOLAR_CONST` 1367, `EMIS_GLOBE` / `EMIS_WICK` 0.95, `ALB_GLOBE` 0.05, `ALB_WICK` 0.4,
+> `EMIS_SFC` 0.999, `ALB_SFC` 0.45) are Liljegren's, checked against that implementation. The indoor
+> WBGT's psychrometric wet bulb is the **same** wick balance with the radiative term switched off.
 >
-> **Does not support the wet-bulb term.** T_g carries only 0.2 of the outdoor WBGT weight, so the
-> correct use of Liljegren here does **not** repair the wet-bulb defect above.
+> **This repairs the wet-bulb defect recorded against Stull above.** Both sensors now answer the same
+> physical question with one shared set of sub-models, and t_nw responds to wind and solar load.
 >
-> **Documented departures from Liljegren** (each flagged in the source): HeatSafe uses a **150 mm**
-> globe (the ISO 7243 / ISO 7726 standard globe) where Liljegren's validation used a 50.8 mm globe —
-> a larger globe runs **hotter** in sun and Liljegren's RMS-error statistics do **not** carry over;
-> HeatSafe substitutes **Erbs (1982)** for Liljegren's own diffuse/direct split; and Pr = 0.71 vs
-> Liljegren's ≈0.737.
+> **The one deliberate departure** (flagged in the source): HeatSafe uses a **150 mm** globe (the
+> ISO 7243 / ISO 7726 standard globe) where Liljegren's validation used a 50.8 mm globe — a larger
+> globe runs **hotter** in sun, so Liljegren's RMS-error statistics do **not** carry over. The wick
+> geometry (D = 7 mm, L = 25.4 mm) is Liljegren's, unchanged. The v1.1.0 substitutions of **Erbs
+> (1982)** for the diffuse/direct split and of an Alduchov-form saturation pressure have both been
+> **reversed**: both sensors now use Liljegren's own sub-models (see the next two entries).
 
 **Erbs DG, Klein SA, Duffie JA (1982).** Estimation of the diffuse radiation fraction for hourly,
 daily and monthly-average global radiation. *Solar Energy* 28(4):293–302.
 https://doi.org/10.1016/0038-092X(82)90302-4
 > *[CrossRef: matches — Solar Energy 28(4):293–302, 1982.]*
 >
-> **Supports:** the diffuse-fraction correlation used to obtain the direct-beam fraction `fdir` for
-> the Liljegren globe solve. The correlation is Erbs's, unmodified. **This is a HeatSafe substitution:
-> Liljegren et al. do not use Erbs.**
+> **No longer used — reversed in v1.2.0.** Through v1.1.0 HeatSafe substituted Erbs's diffuse-fraction
+> correlation to obtain the direct-beam fraction `fdir`. To unify the two WBGT sensors on one source,
+> `models/wbgt.py::_est_fdir` now uses **Liljegren's own** diffuse/direct split
+> (`fdir = exp(3 − 1.34·normsolar − 1.65/normsolar)`, capped by his `NORMSOLAR_MAX = 0.85`), not Erbs.
+> The entry is retained here as the record of a substitution that has been reversed.
 
 **Alduchov OA, Eskridge RE (1996).** Improved Magnus form approximation of saturation vapor
 pressure. *Journal of Applied Meteorology* 35(4):601–609.
 https://doi.org/10.1175/1520-0450(1996)035<0601:IMFAOS>2.0.CO;2
 > *[CrossRef: matches — J Appl Meteorol 35(4):601–609, 1996.]*
 >
-> **Supports:** the saturation-vapour-pressure form used for ambient vapour pressure in
-> `models/wbgt.py`.
+> **No longer used — reversed in v1.2.0.** Through v1.1.0 the Alduchov–Eskridge Magnus form supplied
+> the saturation vapour pressure in `models/wbgt.py`. Both WBGT sensors now use **Liljegren's own**
+> saturation-pressure sub-model (`_esat_hpa`, a Buck-type form with his moist-air enhancement), so this
+> paper is no longer a source for any HeatSafe value; it is retained as the record of what was removed.
 
 **Ranz WE, Marshall WR (1952).** Evaporation from drops. *Chemical Engineering Progress*
 48:141–146 and 173–180. *No DOI — Chem Eng Prog of this era is not DOI-registered.*
 > **Supports:** the Nusselt correlation `Nu = 2 + 0.6·Re^0.5·Pr^(1/3)` inside the Liljegren globe
-> solve. Cited without a DOI rather than with an invented one.
+> **and wick** solves (both sensors share it). Cited without a DOI rather than with an invented one.
 
 **Spencer JW (1971).** Fourier series representation of the position of the sun. *Search* 2(5):172.
 *No DOI exists for this paper; it is normally reached via Iqbal,* An Introduction to Solar
@@ -517,9 +529,11 @@ Environmental Hygiene* 2(5):251–256. https://doi.org/10.1080/15459620590934224
 >
 > **Does not support any number HeatSafe uses.** None of these ensembles is a sports ensemble, and
 > **no published CAV exists for any sports ensemble.** Every `wbgt_addon` in `models/clothing.py` is
-> HeatSafe's own (§5) — including two that appear to have been **lifted from the wrong row** of the
-> published table (`wbgt_addon = 3.0` for trousers + long-sleeve shirt, and `wbgt_addon = 12.0`), both
-> flagged as `NUMERIC DEFECT` in the source.
+> HeatSafe's own (§5). The current values are 0 / 1 / 3 / 5 / 10 °C-WBGT. The impermeable ensemble's
+> add-on was **corrected from 12.0 to 10.0 in v1.2.0** — 12 is ISO 7243:2017 Table F.1's value for a
+> vapour barrier worn *over* cloth coveralls (two layers), whereas HeatSafe's ensemble is a
+> single-layer barrier, for which Table F.1 gives 10. The `wbgt_addon = 3.0` and `= 5.0` entries
+> remain HeatSafe's own and are flagged as unsourced in the source (see `docs/DECISIONS.md`).
 
 **McCullough EA, Kenney WL (2003).** Thermal insulation and evaporative resistance of football
 uniforms. *Medicine & Science in Sports & Exercise* 35(5):832–837.
@@ -834,12 +848,16 @@ classification**. **ISO 8996 publishes no MET values in any edition** — it wor
   scenarios … as described in the Annex F of ISO 7933"*. So it is a **plausible** source for an
   Annex F comparison — which is what it was cited for — and the v1.1.0 audit was wrong to
   dismiss it.
-- **What is STILL unverified:** whether its tables actually contain the five Dlim reference
-  values HeatSafe reproduces in `tests/test_iso_validation.py` (`_ISO_REFERENCE`). The tables
-  could not be read from the PMC full text, and ISO 7933:2004 Annex F itself is paywalled.
-  **Those five reference values therefore remain UNVERIFIED**, and every Δ computed against
-  them is a delta against an unconfirmed benchmark. This is a **blocking item before
-  publication** — see `docs/DECISIONS.md`.
+- **Benchmark resolved in v1.2.0 (was a blocking item).** The v1.1.0 validation compared HeatSafe
+  against five Dlim values (480 / 480 / 130 / 240 / 125 min) attributed to "Ioannou 2019, Table 3."
+  Those five values are **not in Ioannou** and **match no case of ISO 7933 Annex F in any edition** —
+  they were fabricated (the likely mechanism, a W ↔ W·m⁻² unit error, is documented in
+  `tests/test_iso_annex_f.py`). The fabricated benchmark has been **replaced** by the genuine
+  **ten-case ISO 7933:2004 Annex F reference set** (`tests/test_iso_annex_f.py`, corroborated by the
+  CRAN `comf` and `pythermalcomfort` fixtures), which has since been **read against the printed
+  standard** (Annex F, page 33) and is reproduced **bit-exactly** — 0.0 °C rectal-temperature error on
+  all ten cases. It is **no longer unverified** and no longer blocking. Ioannou (2019) remains a real,
+  correctly-cited PHS-validation paper; it was simply never the source of those five numbers.
 - **A separate claim that WAS fabricated** and is not rehabilitated by any of the above: the
   assertion that Ioannou 2019 "documented systematic PHSFL recovery-phase errors", used in
   `models/iso_tre.py` and `SCIENCE_LOG` §1.1 to justify HeatSafe's segment-chaining design.
@@ -897,7 +915,7 @@ These sources are **real** and are retained; what was **false** was the claim ma
 | Malchaire et al. (2001) | "validated on 909 laboratory and field observations" | **That figure appears in no source.** Removed |
 | Malchaire et al. (2001) | DOI `10.1093/annhyg/45.2.123` | Correct DOI is **10.1016/S0003-4878(00)00030-2** (§2.1) |
 | Liljegren et al. (2008) | Authors "Tharpe S, Thomas R" | Actual authors: **Tschopp S, Sharp R** (§2.3) |
-| Liljegren et al. (2008) | Source of HeatSafe's natural wet bulb | Liljegren's **wick balance is not implemented**; only the globe is (§1, §2.3) |
+| Liljegren et al. (2008) | Source of HeatSafe's natural wet bulb | True as of **v1.2.0** — the wick balance is now implemented and **is** HeatSafe's natural wet bulb; through v1.1.0 only the globe was, which is what made the original claim false (§1, §2.3) |
 | Armstrong et al. (2007) | Source of the 18 / 23 / 28 °C flag bands | Those are the **1996** ACSM distance-running stand's (PMID 8970149). The 2007 stand uses different breakpoints (§2.9) |
 | Wolf (2021) / Vecellio (2021) | Year 2021 | Both are **2022** (§2.4) |
 | Havenith (2001) | Cited in `phs.py`/`gagge.py` as a supporting source | **Nothing derives from it.** Removed from both modules; retained as prior art only (§2.1) |
@@ -909,22 +927,24 @@ These sources are **real** and are retained; what was **false** was the claim ma
 
 ## 5. HeatSafe's own values (no published source)
 
-Approximately **98 constants and thresholds in HeatSafe are HeatSafe's own.** They are not in any
+**Many constants and thresholds in HeatSafe are HeatSafe's own.** They are not in any
 publication, and several were previously presented as if they were. **The source now labels each one
-at its definition** (`grep -rn "HeatSafe's own" packages/heatsafe-core/heatsafe/models/` — 244
-provenance markers across 15 modules). This section summarises them. **Where the *number* itself is
-wrong — not merely its label — the source carries a `NUMERIC DEFECT` marker (57 in total); those are
-catalogued in `docs/DECISIONS.md` and are pending the project lead's review. They are not duplicated
-here.**
+at its definition** (`grep -rn "HeatSafe's own" packages/heatsafe-core/heatsafe/models/` returns a
+marker at every site — around 120 across a dozen modules; run the grep for the live figure rather than
+trusting a count that drifts as the code changes). This section summarises them. **Where the *number*
+itself is wrong — not merely its label — the source carries a `NUMERIC DEFECT` marker; those are
+catalogued in `docs/DECISIONS.md` and `docs/AUDIT_2026-07.md` and are pending the project lead's
+review. They are not duplicated here.**
 
 They are **plausibility-calibrated engineering choices, not validated coefficients.** An invention
 labelled as an invention is legitimate; the point of this section is that they are labelled.
 
 ### Risk-communication layer (`models/risk.py`, `models/phs.py`)
-- **Every three-tier Tre ladder, in every mode.** Sedentary (38.0 / 38.5 / 39.0 °C) and worker
-  (38.5 / 39.0 / 39.5 °C). **ISO 7933 has no triad** — it has one criterion (38.0 °C) expressed as a
-  time limit. All three worker tiers sit **above** the standard's limit, so HeatSafe flags **later**
-  than ISO would. 38.5 °C is ACGIH's, under conditions HeatSafe cannot verify. **Open decision.**
+- **Every three-tier Tre ladder, in every mode.** Sedentary (38.0 / 38.5 / 39.0 °C), worker
+  (38.0 / 38.5 / 39.0 °C as of v1.2.0, lowered from 38.5 / 39.0 / 39.5), and sport
+  (39.5 / 40.0 / 40.5 °C). **ISO 7933 has no triad** — it has one criterion (38.0 °C) expressed as a
+  time limit. The worker/sedentary caution rung now coincides with ISO's 38.0 °C; 38.5 °C (warning)
+  is ACGIH's, under conditions HeatSafe cannot verify. The triad *presentation* remains HeatSafe's own.
 - The **32 °C RED→BLACK** WBGT edge (ACSM has no band above its black flag), and the **31 °C** black
   onset in the running/cycling sport scales.
 - The **graduated risk margins** −5 / −2 / 0 / +3 °C around the ISO 7243 limit. ISO 7243 gives a
@@ -966,9 +986,10 @@ labelled as an invention is legitimate; the point of this section is that they a
   point is cotton work clothes (0.6 clo), so HeatSafe's scale does not share ISO's origin.
 
 ### Heat balance and effort (`models/phs.py`, `models/effort.py`)
-- **`_HR = 4.0 W·m⁻²·K⁻¹`**, a fixed linearised radiative coefficient. ISO 7933 solves
-  Stefan–Boltzmann (effective hr ≈ 4.5–6); classic ASHRAE uses ≈4.7. The consequence is that **radiant
-  heat gain under sun is under-stated — HeatSafe reports LESS strain outdoors than the standard would.**
+- **`_hr` — the radiative coefficient is now the Stefan–Boltzmann linearisation**
+  (`4·ε·(Ar/ADu)·σ·(273.15+(tsk+tr)/2)³`, effective hr ≈ 4.5–6), shared by `phs.py` and `effort.py`.
+  Until v1.2.0 it was a fixed `_HR = 4.0 W·m⁻²·K⁻¹`, which under-stated radiant heat gain under sun and
+  made HeatSafe report LESS strain outdoors than the standard would. **Fixed in v1.2.0.**
 - **`_REST_MET = 1.2 MET`** for rest segments (ISO 8996's resting class is 65 W·m⁻² ≈ 1.1 MET;
   `effort.py` uses 65 W·m⁻² for the same state — **the two modules disagree**).
 - **Sedentary `SWmax = 200 W·m⁻²`**, identical for both acclimatisation states. ISO 7933 never goes
@@ -1040,22 +1061,23 @@ labelled as an invention is legitimate; the point of this section is that they a
 
 ## 6. Open defects
 
-There are **60 open numeric defects** — cases where the **number itself** is wrong, not merely its
-label. **27 of them would make HeatSafe report *less* strain if fixed.** They are catalogued in
-**`docs/DECISIONS.md`** and are **pending the project lead's review**. They are not duplicated here.
+There are **numerous open numeric defects** — cases where the **number itself** is wrong, not merely
+its label. A substantial share would make HeatSafe report *less* strain if fixed. They are catalogued
+in **`docs/DECISIONS.md`** and are **pending the project lead's review**; the count is not pinned here
+because it falls as items are fixed. They are not duplicated here.
 
-The three with the widest blast radius, restated because a reader of the bibliography must not miss
+The two with the widest blast radius, restated because a reader of the bibliography must not miss
 them:
 
-1. **Outdoor WBGT is biased low.** `compute_tnwb` returns the *psychrometric* wet bulb (Stull 2011),
-   not ISO 7243's *natural* wet bulb, and it carries 0.70 of the outdoor weight. **Risk is
-   under-reported, worst in the sun.** (§1, §2.3)
-2. **The sedentary engine is calibrated for older adults** (Ji et al. 2022) and is applied to
+1. **The sedentary engine is calibrated for older adults** (Ji et al. 2022) and is applied to
    everyone. **Unvalidated extrapolation for young or fit individuals.** (§2.1)
-3. **The three-tier Tre ladders are HeatSafe's risk-communication layer, not ISO 7933's.** The worker
-   ladder starts above ISO's single 38.0 °C criterion and its first tier is an **ACGIH** figure that
-   ACGIH permits only under medical screening, acclimatisation, supervision and **measured** core
-   temperature. (§1, §5)
+2. **The three-tier Tre ladders are HeatSafe's risk-communication layer, not ISO 7933's.** ISO
+   7933:2004 has a single criterion (Tre = 38.0 °C, expressed as a time limit) and no
+   caution/warning/danger triad; the three-tier presentation, and the choice of rungs, are HeatSafe's.
+   (§1, §5)
+
+(The outdoor-WBGT natural-wet-bulb defect that headed this list through v1.1.0 was resolved in v1.2.0
+— `compute_tnwb` now solves Liljegren's wick balance; see §1 and §2.3.)
 
 ---
 

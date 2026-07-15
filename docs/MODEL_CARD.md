@@ -1,6 +1,6 @@
 # HeatSafe — Model Card
 
-*Last updated: 2026-07-14 · v1.1.0 (in preparation; the `heatsafe-core` package still declares
+*Last updated: 2026-07-15 · v1.2.0 (released; the `heatsafe-core` package still declares
 `version = "1.0.0"`)*
 
 HeatSafe estimates heat strain (core temperature over time, and heat-illness risk) for three
@@ -19,8 +19,14 @@ values.** Honesty about the envelope is a design goal, not an afterthought.
 > 1. **Almost every threshold, band and correction factor in HeatSafe is HeatSafe's own.** They
 >    were previously presented as coming from ISO, ACSM or the physiology literature. They do not.
 >    They are labelled as HeatSafe's own throughout this card, and they are **unvalidated**.
-> 2. **There are known, unfixed defects** — including one that biases outdoor WBGT *low* (§ Known
->    open defects). They are listed here rather than buried.
+> 2. **There are known, unfixed defects**, several of which make the tool report *less* strain than
+>    the situation warrants (the dangerous direction). They are not buried: the current, authoritative
+>    lists are `docs/AUDIT_2026-07.md` and `docs/DECISIONS.md`, and the § Known open defects section
+>    below points to them rather than restating a list that would drift out of date.
+> 3. **HeatSafe carries ZERO validation against measured human core temperature — in any mode.** The
+>    ISO 7933 worker engine reproduces the standard's own reference program *bit-exactly*, but that
+>    proves HeatSafe computes what ISO 7933 computes; it says nothing about whether the prediction
+>    matches a real person. See § Validation status.
 
 ---
 
@@ -77,12 +83,47 @@ and not a clinical boundary.
 
 ---
 
+## Validation status — read before trusting any number
+
+**HeatSafe carries ZERO validation against measured human core temperature — in every mode.** This is
+the single most important limitation in this card, and it is stated plainly because a peer reviewer
+will demand it.
+
+Every check in the test suite is an **implementation-fidelity** check against another *program*, not a
+comparison with a real person:
+
+- the **worker** engine reproduces ISO 7933:2004's Annex E reference program **bit-exactly** (0.0000 °C
+  on all ten Annex F cases);
+- the **sedentary** engine is numerically identical to `pythermalcomfort`'s Gagge/Ji implementation;
+- **WBGT** matches Liljegren's compiled reference C.
+
+Bit-exact reproduction proves HeatSafe **computes what the standard computes**. It says nothing about
+whether the standard — or HeatSafe's own wrappers, thresholds, exposure limits and recommendations
+around it — predicts a real human's core temperature, sweat loss or risk. There is **no measured-human
+benchmark anywhere in the repository**, for any mode.
+
+The nearest thing to external evidence is per-engine, second-hand, and does not close this gap:
+
+- **Sedentary (Gagge/Ji):** validated *by its authors* for **older adults** (Ji et al. 2022); HeatSafe
+  applies it to everyone, which is extrapolation.
+- **Sport (JOS-3):** Oyama et al. (2023) report **group-mean** agreement (27/29 cases within ±0.5 °C,
+  with solar load explicitly excluded); individuals diverge by ~1 °C, and HeatSafe's use of it
+  (rectal-proxy node, bias offset, outdoor sun) is its own and unvalidated. There is **no
+  Annex-F-equivalent implementation benchmark for the sport engine at all.**
+- **Worker (ISO 7933 / PHS):** Malchaire et al. (2001) validated the PHS model itself against 909 lab
+  and field experiments; HeatSafe's ISO-*shaped* wrapper, MET table and thresholds around the bit-exact
+  core are not that model and are not covered by that validation.
+
+**Treat every HeatSafe prediction as an unvalidated screening estimate.**
+
+---
+
 ## Engines at a glance
 
 | Mode | Engine | Edition / source | Calibrated on | Status |
 |------|--------|------------------|---------------|--------|
 | Sedentary | Gagge 2-node, **Ji et al. (2022) older-adult variant** (vendored from `pythermalcomfort`, MIT) | Ji L, Laouadi A, Wang L, Lacasse MA (2022), *Building Simulation* 15(10):1815–1829 | **Older adults** | Engine validated by its authors for older adults; **extrapolated, unvalidated, for young/fit users** |
-| Worker | ISO 7933:2004 Predicted Heat Strain (Tre model), wrapped in an ISO-*shaped* heat balance | ISO 7933:**2004** (there is no ISO 7933:2009) | Occupational M = 100–450 W/m² | ISO-based; **not a conformant ISO 7933 implementation** — documented deviations |
+| Worker | ISO 7933:2004 Predicted Heat Strain (Tre model), wrapped in an ISO-*shaped* heat balance | ISO 7933:**2004** (there is no ISO 7933:2009) | Occupational M = 100–450 W/m² | Core-temperature engine reproduces ISO's Annex E reference program **bit-exactly** (v1.2.0); the MET range and numerical guards still deviate — **not a conformant ISO 7933 implementation** |
 | Sport | JOS-3 17-segment thermoregulation model | Takahashi et al. (2021), *Energy and Buildings* 231:110575 | Young, fit adults, continuous exercise > 1 h | **Beta — group-level screening only** |
 
 ---
@@ -117,48 +158,67 @@ and not a clinical boundary.
   reference in this project was false and has been corrected to :2004, which is the model HeatSafe
   follows.
 - **Validity domain (ISO 7933:2004 Annex A):** ta 15–50 °C, tr − ta 0–60 °C, pa 0–4.5 kPa,
-  va 0–3 m/s, M 100–450 W/m², Icl 0.1–1 clo. **HeatSafe does not enforce these bounds** — the UI will
-  let you leave them, and HeatSafe's own worker MET table reaches 11 MET (≈640 W/m²), well above the
-  validated ceiling.
+  va 0–3 m/s, M 100–450 W/m², Icl 0.1–1 clo. **v1.2.0 now checks the environmental bounds** (ta,
+  tr − ta, pa, va, Icl) and flags any run that leaves them as extrapolated (`assess.py`
+  `_envelope_notes`). The metabolic ceiling is the weak point that remains: HeatSafe's own worker MET
+  table still reaches 11 MET (≈640 W/m²), well above the validated 450 W/m², and offering those rows is
+  an open defect (`docs/DECISIONS.md` D-07).
 - **Underlying validation:** Malchaire et al. (2001) developed and validated PHS against **909**
   laboratory and field experiments (observed-vs-predicted Pearson r = 0.66 lab / 0.59 field for
   rectal temperature). *(The "672 field observations" figure this card previously quoted appears in
   no source and has been removed.)*
-- **Known deviations from the standard — HeatSafe is NOT ISO 7933 compliant.** Each is marked at its
-  site in the source:
-  - `iso_tre.py`: `sp_heat` = 58.15 (ISO reference program: 57.83); `e_req` omits the `− d_stored_eq`
-    term; `hc_dyn` is hoisted out of the per-minute loop; a sex/age scaling of the sweat ceiling is a
-    HeatSafe extension with no ISO counterpart; the 42 °C clamp is HeatSafe's; ISO's water-loss and
-    exposure-time limits (D_max50 = 7.5 %, D_max95 = 5 % of body mass; the 38 °C Tre criterion) are
-    **not implemented** in that module.
-  - `phs.py`'s heat balance is ISO 7933:2004 **in shape but not in every coefficient** (Lewis relation
-    16.5 not 16.7; a fixed radiative coefficient of 4.0 W·m⁻²·K⁻¹ instead of ISO's Stefan–Boltzmann
-    computation; ISO's low-wind convective branch dropped; an ASHRAE-form Emax; a required-sweat-rate
-    equation that is not ISO's efficiency model).
-- **Benchmark:** the five ISO 7933:2004 Annex F reference scenarios (SCIENCE_LOG §5,
-  `tests/test_iso_validation.py`). The tests assert **qualitative** behaviour, not numeric agreement:
-  HeatSafe's worker mode is systematically **more conservative** than reference PHS on Dlim
-  (e.g. scenario 3: HeatSafe Dlim_re ≈ 20 min vs the reference 130 min). **Open provenance issue:** the
-  reference Dlim outputs the benchmark compares against were taken from a secondary source cited as
-  "Ioannou et al. (2019), J Therm Biol 82:220–229" — **that citation does not exist**. The scenario
-  *inputs* are ISO's; the reference *outputs* have not yet been re-verified against the standard
-  itself. Treat the benchmark as provisional until they are.
-- **Thresholds: 38.5 / 39.0 / 39.5 °C — HeatSafe's own. NOT "ISO occupational".** See below.
+- **Known deviations from the standard — HeatSafe is still NOT ISO 7933 compliant.** v1.2.0 closed the
+  coefficient-level deviations this card previously listed: the core-temperature engine (`iso_tre.py`)
+  now uses `sp_heat` = 57.83 (was 58.15), subtracts the `− d_stored_eq` term in `e_req`, re-evaluates
+  the natural convective coefficient per minute, and adopts ISO's evaporative-efficiency sweat law,
+  Lewis relation 16.7, low-wind convective branch and Stefan–Boltzmann radiative term; ISO's water-loss
+  criteria (Dmax95 = 5 %, Dmax50 = 7.5 % of body mass) and the 38.0 °C Tre exposure limit are now
+  applied in `assess.py` (`docs/DECISIONS.md`, "Fixed in v1.2.0"). What remains a deviation:
+  - the worker MET table still offers workloads above ISO's 450 W/m² validity ceiling (D-07);
+  - the 42 °C Tre clamp is HeatSafe's own numerical guard, not an ISO limit (D-10);
+  - a sex/age scaling of the sweat ceiling is a HeatSafe extension with no ISO counterpart;
+  - the per-minute *diagnostic* heat balance in `phs.py` remains ISO-*shaped* but not bit-exact ISO — it
+    evaluates dry exchange from bare skin and carries the Fanger/ISO 7730 respiratory equations rather
+    than ISO 7933:2004's own. Worker **core temperature** does not depend on that loop: it comes from
+    the bit-exact `iso_tre.py` engine.
+- **Benchmark (v1.2.0):** the genuine **ten-case ISO 7933:2004 Annex F** reference table has been read
+  from the printed standard and checked in (`tests/test_iso_annex_f.py`). Against ISO's own **Annex E
+  reference computation program**, HeatSafe's `iso_tre.py` engine reproduces the result **BIT-EXACTLY —
+  0.0000 °C — on all ten cases** (including the walking case and both seated cases); rectal temperature
+  agrees to within the standard's own ±0.1 °C tolerance on 9/9 in-scope cases (max error 0.08 °C), and
+  the exposure limit Dlim is exact on every case whose core crosses 38 °C. This **replaces** the earlier
+  "five Annex F scenarios" benchmark, whose input tuples matched no case in any edition of Annex F and
+  whose reference Dlim values traced to a mis-cited/non-existent source ("Ioannou et al. (2019),
+  J Therm Biol 82:220–229"). That fabricated benchmark and the file that ran it
+  (`tests/test_iso_validation.py`) have been removed.
+- **What this benchmark does and does NOT prove.** Bit-exact reproduction of ISO's Annex E program
+  proves HeatSafe **correctly implements ISO 7933:2004** — it computes what the standard computes. It is
+  **not** validation against measured human core temperature: it says nothing about whether ISO 7933 (or
+  HeatSafe's non-ISO wrappers around it) predicts a real worker. See § Validation status.
+- **Thresholds: 38.0 / 38.5 / 39.0 °C — HeatSafe's own presentation, each rung anchored to a published
+  limit. NOT "ISO occupational".** See below.
 
-### The worker threshold triad is not from ISO — and it is *less* conservative than ISO
+### The worker threshold triad is HeatSafe's own presentation — now anchored rung-by-rung
 
-This card previously stated "38.5 / 39.0 / 39.5 °C (ISO occupational)". That is false.
-**ISO 7933:2004 defines a single rectal criterion — Tre = 38.0 °C — expressed as an allowable
-exposure time (Dlim).** It has no caution/warning/danger ladder. Every HeatSafe worker threshold
-therefore sits *above* the standard's only limit, i.e. HeatSafe raises its first flag **later** than
-ISO 7933:2004 would.
+This card, and the tool, previously used **38.5 / 39.0 / 39.5 °C** and mislabelled them "ISO
+occupational". Both claims were wrong: **ISO 7933:2004 defines a single rectal criterion — Tre =
+38.0 °C — expressed as an allowable exposure time (Dlim)**, and has no caution/warning/danger ladder.
+The old first rung (38.5 °C) sat *above* the standard's only limit, so HeatSafe raised its first flag
+**later** than ISO would.
 
-38.5 °C is the figure **ACGIH** uses — but ACGIH permits it **only** for workers who are *both*
-medically screened *and* heat-acclimatized, under supervision, with **measured** core temperature.
-HeatSafe screens nobody, supervises nobody, and **predicts** rather than measures. Applying that
-number to an unscreened, unacclimatized, unsupervised user via a predicted Tre is
-**HeatSafe's own decision and is not sanctioned by ACGIH**. It is flagged as an open numeric defect
-and is **pending the project lead's review** (`docs/DECISIONS.md`). It has not been changed.
+**v1.2.0 lowered the worker triad to 38.0 / 38.5 / 39.0 °C** and anchored each rung to a published
+limit (`phs.py`, `_MODE_CONFIG["worker"]`; `docs/DECISIONS.md` D-02):
+- **38.0 °C — caution:** ISO 7933:2004's own `tre,max`, and ACGIH's unselected value.
+- **38.5 °C — warning:** the figure **ACGIH** uses — but ACGIH permits it **only** for workers who are
+  *both* medically screened *and* heat-acclimatized, under supervision, with **measured** core
+  temperature. HeatSafe screens nobody, supervises nobody, and **predicts** rather than measures, so it
+  is used as a warning tier, not as permission to continue.
+- **39.0 °C — danger:** the WHO/NIOSH "terminate exposure even when core temperature is monitored"
+  line.
+
+The upper two rungs are boundaries drawn from those standards; rendering them as a caution/warning/
+danger ladder is HeatSafe's presentation layer and is **not itself validated**. Even the 38.0 °C
+caution rung is a conservative screening flag, not a proven harm threshold.
 
 ## Mode 3 — Sport  ·  **beta — screening only**
 
@@ -181,12 +241,22 @@ and is **pending the project lead's review** (`docs/DECISIONS.md`). It has not b
   **relative air velocity ≈ movement speed** (30 km/h cycling ≈ 8 m/s), not the ambient wind. Entering
   still air over-predicts core temperature by up to ~2 °C. The UI defaults sport airflow to 8.3 m/s
   and prompts for speed; worker/sedentary default to still air.
-- **Thresholds: 38.5 / 39.0 / 39.5 °C — HeatSafe's own** (not ISO, and not from any sports-medicine
-  guideline; the exertional-heat-stroke literature anchors on ~40 °C). Chosen deliberately early
-  because JOS-3's limits of agreement (±0.5 °C) mean the tool *cannot* resolve the 39.5–40 °C region.
+- **Thresholds: 39.5 / 40.0 / 40.5 °C — HeatSafe's own presentation** (not ISO, and not a published
+  ladder). **v1.2.0 raised them** from the old 38.5 / 39.0 / 39.5 °C, which fired on normal exercising
+  physiology — the routinely-observed competition plateau reaches ~38.5–39 °C and healthy finishers are
+  regularly seen above 39 °C, so the old rungs alarmed on nearly everyone (textbook alarm fatigue). The
+  rungs are now anchored to the exertional-heat-stroke literature (`exercise.py`; `docs/DECISIONS.md`
+  D-02): **39.5 °C** is HeatSafe's own (top of the routinely-observed competition range), **40.0 °C** is
+  ACSM's EHS core-temperature criterion, and **40.5 °C** is the NATA/IOC criterion. Two limits on what
+  these numbers can mean: (1) EHS is defined by CNS dysfunction *plus* hyperthermia — core temperature
+  alone diagnoses nothing; and (2) JOS-3's group-level limits of agreement (~±0.5 °C) are the same order
+  as the gap between the rungs, so the model *cannot* resolve them for an individual. A rung now trips
+  only after the core holds above it for ≥ 5 min (a dose rule, v1.2.0), not on a single-minute peak.
 - **Strain index:** a core-temperature-only **thermal strain index (0–10)**. This is **HeatSafe's own**
   index, **not** Moran's PSI: it is the Tre half of PSI with the coefficient doubled (5 → 10), and
-  Moran publishes no such half-index. It must never be reported as PSI. (The full PSI needs a heart
+  Moran publishes no such half-index. It must never be reported as PSI. As of **v1.2.0 it is no longer
+  clamped at 10** (`psi.py`) — an upper clamp would saturate exactly in the high-strain regime the flag
+  exists to warn about. (The full PSI needs a heart
   rate, which HeatSafe does not have. Note also that even the real PSI is contested: Davey et al.
   (2021) found 58 % of participants who developed heat illness stopped exercising *before* reaching
   the usual PSI ≥ 7.5 "high risk" cut-off. HeatSafe's HR-less variant inherits that weakness and adds
@@ -236,15 +306,15 @@ sport**, which is a large part of what users will do with it.
 
 | Mode | caution / warning / danger (°C) | Provenance |
 |------|--------------------------------|------------|
-| Sedentary | 38.0 / 38.5 / 39.0 | **HeatSafe's own.** The first tier coincides with the ISO 7933:2004 limit by construction, not by citation. |
-| Worker | 38.5 / 39.0 / 39.5 | **HeatSafe's own.** Previously mislabelled "ISO 7933 occupational". *Less* conservative than ISO's single 38.0 °C criterion. 38.5 °C is ACGIH's figure, permitted by ACGIH only under medical screening + acclimatization + supervision + **measured** core temperature. |
-| Sport | 38.5 / 39.0 / 39.5 | **HeatSafe's own.** Not from any sports-medicine guideline. |
+| Sedentary | 38.0 / 38.5 / 39.0 | **HeatSafe's own presentation.** Unchanged in v1.2.0. Caution 38.0 °C = ISO 7933:2004's `tre,max` and ACGIH's unselected value; the two upper rungs are ACGIH / WHO–NIOSH boundaries rendered as a ladder. |
+| Worker | 38.0 / 38.5 / 39.0 | **HeatSafe's own presentation.** **Lowered in v1.2.0** from 38.5 / 39.0 / 39.5 (which was mislabelled "ISO 7933 occupational" and sat *above* the standard's only limit). Now 38.0 = ISO `tre,max`, 38.5 = ACGIH screened+acclimatized figure (used only as a warning tier — HeatSafe screens/measures nobody), 39.0 = WHO/NIOSH terminate-exposure. |
+| Sport | 39.5 / 40.0 / 40.5 | **HeatSafe's own presentation.** **Raised in v1.2.0** from 38.5 / 39.0 / 39.5 (which fired on normal exercising physiology). 39.5 = HeatSafe's own; 40.0 = ACSM EHS criterion; 40.5 = NATA/IOC EHS criterion. |
 
 **No standard publishes a three-tier core-temperature ladder.** ISO 7933:2004 has a single criterion
 (Tre = 38.0 °C) expressed as an allowable exposure time. HeatSafe's three tiers exist because a graded
-UI needs three numbers. They are a **risk-communication layer of HeatSafe's own invention** and they
-are **unvalidated**. All three triads are among the numeric items pending review in
-`docs/DECISIONS.md`.
+UI needs three numbers; they are a **risk-communication layer of HeatSafe's own invention** and remain
+**unvalidated**. v1.2.0 re-anchored each rung to a published limit (`docs/DECISIONS.md` D-02) — which
+makes the rungs defensible, not validated.
 
 The **42 °C ceiling** is likewise HeatSafe's own numerical guard (no cited model publishes it). It
 exists because the sedentary engine is genuinely unbounded in this regime — measured in this repo,
@@ -264,40 +334,61 @@ not be presented as such.
 
 ## Known open defects
 
-These are real, they are unfixed, and they are listed here on purpose.
+HeatSafe still has open defects — some of which make it report **less** strain than the situation
+warrants, which is the dangerous direction. They are not buried, but they are **not enumerated here**,
+because a hand-maintained list in this card would drift out of date (this section previously did, in
+both directions — it advertised an outdoor-WBGT low bias and a strain-index clamp that v1.2.0 has since
+fixed). The current, authoritative catalogues are:
 
-### 1. Outdoor WBGT is biased LOW — it under-reports risk, worst in the sun
+- **`docs/AUDIT_2026-07.md`** — a 2026-07-15 completeness audit, findings graded by severity and by
+  whether each under- or over-reports danger, every one verified against the current source.
+- **`docs/DECISIONS.md`** — the open *numeric* defects (where the number itself, not merely its label,
+  is unjustified), each with its direction and suggested fix, plus the record of what v1.2.0 fixed.
 
-ISO 7243 requires the **natural wet-bulb temperature** t_nw: an unaspirated wetted sensor exposed to
-the site's actual wind and radiation, so t_nw is *by definition* a function of both.
-`compute_tnwb()` instead returns the **psychrometric** wet bulb of Stull (2011) — a function of air
-temperature and humidity **only**. It receives neither wind nor irradiance and cannot represent them.
+Two limitations are called out here because they are structural rather than a single constant:
 
-Because outdoors, in sun and light wind, the natural wet bulb runs **warmer** than the psychrometric
-wet bulb, and because t_nw carries the **0.7 weight** in
-`WBGT_outdoor = 0.7·t_nw + 0.2·t_g + 0.1·t_a`, **~70 % of the outdoor formula is blind to solar load**
-and the returned WBGT is **too low — the tool under-states heat strain.** The globe term is unaffected:
-T_g is the Liljegren et al. (2008) energy balance, which is the correct source and is used correctly.
-(Liljegren also publishes a wick energy balance for t_nw; it is **not** implemented.) **Not yet fixed.**
+### 1. The metabolic-rate ceiling is not enforced
 
-### 2. Sixty open numeric defects — pending review
+v1.2.0 added checks for the ISO 7933:2004 *environmental* validity bounds (ta, tr − ta, pa, va, Icl)
+and flags runs that leave them (`assess.py`). But HeatSafe's own worker MET table still offers
+workloads up to ~11 MET (≈640 W/m²), well above ISO's 450 W/m² validity ceiling and above the engine's
+calibration range. Open (`docs/DECISIONS.md` D-07).
 
-There are **60 open defects where the number itself, not merely its label, is wrong or unjustified**.
-**27 of them would make the tool report LESS strain if fixed.** They are catalogued in
-**`docs/DECISIONS.md`** and are **pending the project lead's review**; that file is the single source
-of truth for their status and is not duplicated here. Items already named above (the threshold triads,
-the worker MET rows above the PHS validity ceiling, the `iso_tre.py` coefficient deviations) are among
-them, as are the clamping of the strain index to 0–10 (Moran's PSI is unbounded, and PSI > 10 is
-exactly the regime a safety tool cares about) and the first-order approximation in the effort ceiling
-(below).
-
-### 3. The engine/population mismatch (restated, because it matters)
+### 2. The engine/population mismatch
 
 The sedentary engine is calibrated for **older adults** and is applied to everyone. This is not a bug
 that can be fixed by changing a constant; it is a scope limit, and it is disclosed rather than papered
 over.
 
 ---
+
+## Fixed in v1.2.0
+
+Numbers, not just labels. Full detail and direction-of-error for each is in `docs/DECISIONS.md`
+("Fixed in v1.2.0"); the headline items:
+
+- **Worker core-temperature engine is now bit-exact to ISO.** `iso_tre.py` reproduces ISO 7933:2004's
+  Annex E reference program to **0.0000 °C** on all ten Annex F cases (see Mode 2). Four cancelling
+  defects were fixed to get there (`e_req` missing `− d_stored_eq`; `sp_heat` 58.15 → 57.83; a rounding
+  step inside the Dlim search; a lossy MET round-trip).
+- **Worker diagnostics unified with the engine.** Emax, required wettedness, sweat rate, water loss and
+  the water-loss exposure limit now come from that same bit-exact engine; the divergent parallel loop
+  in `phs.py` — which had shown the user numbers up to ~40 % off the trajectory that drives core
+  temperature — was removed for worker mode (D-04).
+- **Outdoor WBGT low-bias fixed.** `compute_tnwb` is now Liljegren's (2008) wick energy balance and
+  responds to wind and solar load; it had been the psychrometric wet bulb, blind to both, while
+  carrying 0.7 of the outdoor WBGT weight (D-01). Verified against Liljegren's compiled reference C.
+- **Threshold ladders re-anchored** (worker lowered to 38.0/38.5/39.0; sport raised to 39.5/40.0/40.5),
+  each rung tied to a published limit (D-02).
+- **ISO exposure limit corrected.** Dlim now uses ISO's own criteria — Tre = 38.0 °C and water loss
+  Dmax95 = 5 % / Dmax50 = 7.5 % of body mass (`assess.py`).
+- **Sustainable-effort ceiling is now a true fixed point** and is bounded by the sweat ceiling as well
+  as by evaporative capacity (`min(w_max·Emax, SWmax)`), closing a permissive-in-desert-heat defect
+  (D-21).
+- **Strain index no longer clamped at 10** (D-08); **`wreq` no longer clamped at 1** so uncompensable
+  severity is visible (D-22); **initial core temperature corrected to 36.8 °C** for both engines
+  (D-15 / D-19); plus the low-wind convective branch, Lewis relation, SWmax body-area factor and
+  clothing defaults (D-13 / D-14 / D-12 / D-16 / D-17).
 
 ## Fixed in v1.1.0
 
@@ -339,11 +430,15 @@ Three honesty notes:
 2. It is an **optimistic upper bound**. Measured critical environmental limits sit materially below
    steady-state theory — the PSU HEAT trials (Wolf et al. 2022; Vecellio et al. 2022) found young,
    healthy adults reached uncompensable heat strain well short of the classical prediction.
-3. The formula is a **first-order approximation**, not an exact fixed point: it freezes the respiratory
-   and dry-exchange terms at the *current* metabolic rate, which makes the returned ceiling
-   **optimistic** whenever the user is already above it. Open numeric defect; not changed.
-   In sedentary and sport modes the ceiling additionally inherits the **older-adult calibration** of
-   the Tsk source.
+3. **v1.2.0 made the ceiling a true fixed point.** Both respiratory terms are linear in M, so the
+   balance now solves in closed form (`M* = (E_ceiling + W_ext + (C+R)) / (1 − k_cres − k_eres)`) and
+   reproduces itself when fed back — the old `M − Ereq + w_max·Emax` form was a first-order
+   approximation whose result depended on the input M. v1.2.0 also bounds the evaporative ceiling by the
+   sweat ceiling, `E_ceiling = min(w_max·Emax, SWmax)`, closing a defect that had called impossible
+   (~2.4 L/h-of-sweat) desert workloads compensable. A **smaller residual optimism remains and is
+   disclosed**: (C+R) and Emax are still evaluated at the *current* skin temperature rather than at
+   M*'s. In sedentary and sport modes the ceiling additionally inherits the **older-adult calibration**
+   of the Tsk source.
 
 Worker-mode effort is **not** benchmarked against the Foster et al. (2021) empirical Physical Work
 Capacity model. That remains future work; it has been described as aspirational in the source and is
@@ -385,9 +480,11 @@ screening only.
 
 ## Provenance & reproducibility
 
-Built independently on published models and open data; MIT-licensed. The engine ships with a test
-suite (**194 tests, all passing** at the time of writing) covering all models plus the ISO 7933
-Annex F benchmark (whose reference outputs carry the open provenance issue noted in Mode 2).
+Built independently on published models and open data; MIT-licensed. The engine ships with a pytest
+suite (all passing at the time of writing) covering all models plus the genuine ten-case ISO 7933:2004
+Annex F benchmark, against which the worker engine is bit-exact (§ Validation status, Mode 2). Note
+that every one of these is an implementation-fidelity check; none is a comparison against a measured
+human.
 
 **Citation hygiene.** This project's citations were audited after fabricated references were found in
 its predecessor. The rule applied throughout: *an invention presented as an invention is good science;
@@ -427,7 +524,7 @@ Claims that appeared in earlier versions of this card (or elsewhere in the proje
 | Retracted claim | The truth |
 |-----------------|-----------|
 | "Engine: ISO 7933:**2009** PHS" | **ISO 7933:2009 does not exist.** Editions: 1989, 2004, 2023. HeatSafe follows the **2004** PHS model. |
-| "Thresholds: 38.5 / 39.0 / 39.5 °C (ISO occupational)" | ISO 7933 has **no** threshold triad — one criterion, Tre = 38.0 °C, as an exposure time. The triad is **HeatSafe's own** and is *less* conservative than the standard. |
+| "Thresholds: 38.5 / 39.0 / 39.5 °C (ISO occupational)" | ISO 7933 has **no** threshold triad — one criterion, Tre = 38.0 °C, as an exposure time. The label was false, and the old 38.5/39.0/39.5 triad also sat *above* that limit. v1.2.0 replaced it with **HeatSafe's own** 38.0/38.5/39.0 ladder, whose caution rung now coincides with ISO's 38.0 °C limit. |
 | "Ji L, Lim J, Laouadi A, Bhutta TS, Wang LL (2022), *Building and Environment* 222:109385, DOI 10.1016/j.buildenv.2022.109385" | **Fabricated.** Authors, title, journal, volume, page and DOI are all wrong; that DOI resolves to Mansi et al., an unrelated paper. The real paper is **Ji, Laouadi, Wang & Lacasse (2022), *Building Simulation* 15(10):1815–1829, DOI 10.1007/s12273-022-0890-3**. |
 | "MET values from ISO 8996:2021 Table C.1 / C.2" | **Those MET tables do not exist.** ISO 8996 publishes no MET values in any edition (it works in W/m²); its Annex C is the heart-rate method. HeatSafe's MET tables are **its own**. |
 | "Ioannou LG et al. (2019), *J Therm Biol* 82:220–229" (and a variant in *Int J Environ Res Public Health* 16:4103) | **Both fabricated.** The real paper is **Ioannou LG, Tsoutsoubi L, Mantzios K, et al. (2022), Indicators to assess physiological heat strain – Part 3, *Temperature* 9(3):274–291, DOI 10.1080/23328940.2022.2044739** — which is not a source for the Annex F reference outputs it was cited for. |
