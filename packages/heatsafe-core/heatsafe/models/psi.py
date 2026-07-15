@@ -13,23 +13,18 @@ Sourced (real, verified):
     contributes at most 5 units, giving the nominal 0–10 range.  The equation
     and the constants 39.5 °C and 180 bpm below are Moran's, unaltered.
 
-HeatSafe's own (NOT Moran's):
-    * :func:`thermal_strain_index` — the whole function.  It is the
-      core-temperature half of PSI with the coefficient doubled (5 → 10).
-      Moran publishes no such half-index.  See that docstring.
-    * The interpretation bands in :func:`thermal_strain_index`.
-    Neither index is clamped at 10: Moran's PSI is unbounded above, and clamping
-    would hide the worst cases (the exact regime the tool exists to warn about).
-    Only a floor at 0 (no strain when Tc ≤ baseline) is enforced.
-    All three are unvalidated HeatSafe choices and must not be reported as PSI.
+PSI is NOT clamped at 10: Moran's expression is unbounded above, and clamping would hide the
+worst cases (the exact regime the tool exists to warn about). Only a floor at 0 (no strain
+when the subject is at or below baseline) is enforced.
 
-WHY THERE IS NO FULL PSI IN PRACTICE
-------------------------------------
-HeatSafe has **no heart-rate input** (it predicts from environment + activity
-+ subject, not from a worn sensor).  The full PSI therefore cannot be computed
-honestly, and :func:`physiological_strain_index` is dead code kept only so a
-future HR-enabled path can compute the real thing.  Sport mode instead reports
-HeatSafe's thermal-only strain index (TSI), which is NOT PSI.
+HOW PSI IS USED (v1.2.0)
+------------------------
+HeatSafe has **no heart-rate model** — it predicts core temperature from environment +
+activity + subject, not from a worn sensor. So the genuine two-term PSI is computed ONLY when
+the user supplies a resting and an end-exercise heart rate (see assess._compute_psi), combining
+those MEASURED heart rates with the model's PREDICTED core temperature; otherwise no strain
+index is shown. The former coefficient-doubled, HR-free "thermal strain index" was RETIRED —
+it was HeatSafe's own invention (Moran publishes no such half-index) and could not be defended.
 
 A CAVEAT ON PSI ITSELF
 ----------------------
@@ -93,44 +88,3 @@ def physiological_strain_index(
     thermal = 5.0 * (tc_t - tc0) / (39.5 - tc0)
     cardio = 5.0 * (hr_t - hr0) / (180.0 - hr0)
     return max(0.0, thermal + cardio)
-
-
-def thermal_strain_index(tc0: float, tc_t: float) -> float:
-    """HeatSafe's own core-temperature-only strain index (TSI) on a 0–10 scale.
-
-        TSI = 10·(Tc,t − Tc,0)/(39.5 − Tc,0),  clamped to [0, 10]
-
-    HeatSafe's own formula.  NOT from Moran, Shitzer & Pandolf (1998), which
-    defines the two-term PSI and whose core-temperature term carries a
-    coefficient of 5, not 10, and is only ever summed with a heart-rate term of
-    equal weight.  Moran publishes no core-temperature-only index, and none of
-    the PSI validation work applies to one.  Chosen because HeatSafe predicts
-    strain from environment + activity + subject and has no worn HR sensor, so
-    the cardiovascular term cannot be computed; the coefficient was doubled to
-    keep the reported number on the familiar 0–10 PSI-like range rather than a
-    0–5 half-range.  Doubling implicitly assumes cardiovascular strain tracks
-    thermal strain one-for-one, which is untrue in general (dehydration and
-    cardiovascular drift raise HR at unchanged core temperature).  Unvalidated.
-
-    The constant 39.5 °C is Moran's PSI reference core temperature
-    (DOI 10.1152/ajpregu.1998.275.1.R129); it is the SCALE reference (TSI = 10 at
-    39.5 °C), NOT a ceiling.  The index is NOT clamped at 10: the sport thresholds
-    are 39.5 / 40.0 / 40.5 °C, so an upper clamp at 10 would saturate exactly at the
-    CAUTION rung and report a 40.5 °C athlete identically to a 39.5 °C one — hiding
-    the worst cases, the same defect for which the clamp was removed from
-    ``physiological_strain_index``.  Only the floor at 0 (no strain when Tc ≤ Tc,0)
-    is enforced, by the guard below.
-
-    Because this is not PSI, it MUST NOT be reported or published as PSI.
-
-    Interpretation bands — HeatSafe's own, NOT Moran's, and unvalidated:
-        0–3 low · 3–5 moderate · 5–7 high · >7 very high thermal strain (unbounded above)
-    Moran's scale is defined only as 0 = no strain to 10 = highest strain, with
-    the cut-off used in the literature being PSI ≥ 7.5 for high risk of thermal
-    injury — and that cut-off applies to the full two-term PSI, not to this
-    half-index, so it cannot simply be borrowed.  These band edges were chosen
-    by HeatSafe for UI banding and have no experimental basis.
-    """
-    if tc_t <= tc0:
-        return 0.0
-    return 10.0 * (tc_t - tc0) / (39.5 - tc0)

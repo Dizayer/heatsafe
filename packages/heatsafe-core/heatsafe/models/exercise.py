@@ -87,7 +87,6 @@ from .phs import (
     _tr_from_tg,
 )
 from .population import get_body_fat_estimate
-from .psi import thermal_strain_index
 
 # Physical activity ratio for seated rest between work bouts. Taken from JOS-3's own
 # documentation: the ``PAR`` property docstring in jos3 0.5.0 (jos3.py) states "PAR of
@@ -565,21 +564,9 @@ def compute_exercise(
     )
 
 
-def sport_thermal_strain(result: PHSResult) -> float:
-    """Thermal strain index (0–10) for a sport result — core-temp only.
-
-    Uses the true resting baseline (t=0) rather than the minute-1 value.
-
-    The index is the core-temperature half of the Physiological Strain Index of
-    Moran DS, Shitzer A, Pandolf KB (1998), "A physiological strain index to evaluate
-    heat stress", Am J Physiol 275(1):R129–R134, DOI 10.1152/ajpregu.1998.275.1.R129.
-    Moran's PSI weights a core-temperature term and a heart-rate term equally; HeatSafe
-    has no heart-rate input, so the HR term is DROPPED rather than estimated. The result
-    is therefore NOT Moran's PSI and must not be reported as such — it is HeatSafe's
-    core-temperature-only variant of it, and it is unvalidated in that reduced form.
-    See :func:`heatsafe.models.psi.thermal_strain_index`.
-    """
-    tc0 = result.baseline_tre
-    if tc0 is None:
-        tc0 = result.tre_series[0] if result.tre_series else 37.0
-    return round(thermal_strain_index(tc0, result.tre_max), 2)
+# The core-temperature-only "thermal strain index" (a coefficient-doubled half of Moran's
+# PSI, with no heart-rate term) was RETIRED in v1.2.0.  It was HeatSafe's own invention and
+# could not be defended: doubling the core term to fill the missing cardiovascular half
+# implicitly assumed cardiovascular strain tracks thermal strain one-for-one, which is untrue.
+# Sport mode now reports the GENUINE two-term Moran PSI (assess._compute_psi) only when the
+# user supplies resting and end-exercise heart rate, and no strain index otherwise.

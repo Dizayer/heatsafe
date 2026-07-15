@@ -223,16 +223,16 @@ export function ResultPanel({ a, pinned, onPin, onClearPin }: {
         <Tile k="Final core temp" v={u.fmtTemp(p.tre_final, 1)} u={u.tempU} />
         <Tile k="Evaporative cooling" v={p.evap_coverage_pct.toFixed(0)} u="%"
           tip="Share of the heat you must shed that the air can physically absorb. Below 100% the surplus accumulates as body heat, and the sweat that cannot evaporate drips off — water lost for no cooling. This is a derived indicator (Emax/Ereq), not a validated risk index." />
-        {beta && a.thermal_strain_index !== null && (
-          <Tile k="Thermal strain (0–10)" v={a.thermal_strain_index.toFixed(1)}
-            tip="Core-temperature strain index. The heart-rate term of Moran's PSI is omitted — HeatSafe has no HR input." />
+        {a.psi !== null && (
+          <Tile k="PSI (Moran, 0–10+)" v={a.psi.value.toFixed(1)}
+            tip={`Physiological Strain Index (Moran et al. 1998). Combines your measured resting HR (${a.psi.hr0}) and end-exercise HR (${a.psi.hr_t}) with the model's predicted core temperature (${a.psi.tc0}→${a.psi.tc_t} °C). Scale 0–10 (higher = more strain); not capped above 10. Not clinically diagnostic.`} />
         )}
         {p.hydration_supported && (
           <>
             <Tile k="Dehydration risk" v={cap(p.dehydration_risk!)}
-              tip="From predicted body-water loss (ISO 7933 required sweat rate) vs body mass, with thresholds adjusted for acclimatization." />
+              tip="From predicted body-water loss (ISO 7933 required sweat rate) vs body mass. Tiers are HeatSafe's own, anchored to ACSM (Sawka et al. 2007): >2% / >4% / >6% body-mass loss." />
             <Tile k="Fluid to replace" v={u.fmtVol(p.fluid_intake_l!)} u={u.volU}
-              tip="≈80% of predicted total sweat loss over the session." />
+              tip="Sweat loss beyond a 2% body-mass deficit (ACSM, Sawka et al. 2007) — losses up to 2% need not be replaced during the exposure." />
             <Tile k="Sweat rate" v={u.fmtVol(p.sw_vol_lh!)} u={u.volRateU}
               tip="ISO 7933 predicted sweat rate, capped at the physiological maximum." />
           </>

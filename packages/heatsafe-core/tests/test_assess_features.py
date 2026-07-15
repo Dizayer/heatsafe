@@ -134,9 +134,11 @@ def test_precooling_lowers_early_trajectory():
 
 
 def test_precooling_never_increases_strain_index():
-    # Review finding #1: a protective intervention must not report MORE strain.
-    base = _hard_sport()
-    pre = _hard_sport(precooling=True)
+    # Review finding #1: a protective intervention must not report MORE strain.  PSI needs
+    # heart rate, so supply it (same HR for both runs) to make the index comparable — the
+    # only thing that differs is the predicted core temperature.
+    base = _hard_sport(hr_rest=65, hr_final=175)
+    pre = _hard_sport(precooling=True, hr_rest=65, hr_final=175)
     assert pre.thermal_strain_index <= base.thermal_strain_index + 1e-9
     assert pre.phs["tre_max"] <= base.phs["tre_max"] + 1e-9
 

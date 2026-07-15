@@ -133,6 +133,8 @@ def assess_dict(payload: dict[str, Any]) -> dict[str, Any]:
         acclimatation=p.get("acclimatation", "non"),
         cooling_power_w=float(p.get("cooling_power_w", 0.0)),
         precooling=bool(p.get("precooling", False)),
+        hr_rest=_opt_float(p.get("hr_rest")),
+        hr_final=_opt_float(p.get("hr_final")),
         segments=segments,
     )
     return result.to_dict()

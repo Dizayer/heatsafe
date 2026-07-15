@@ -38,6 +38,9 @@ export interface AssessRequest {
   // Screening intervention layers
   cooling_power_w?: number;  // continuous cooling gear power (W)
   precooling?: boolean;      // pre-exercise cooling
+  // Optional heart rate (sport mode): enables the real two-term Moran PSI.
+  hr_rest?: number;          // resting heart rate before exercise (bpm)
+  hr_final?: number;         // heart rate at end of exercise (bpm)
 }
 
 export interface Timeline {
@@ -108,7 +111,11 @@ export interface Assessment {
       headline: string; detail: string;
     };
   };
-  thermal_strain_index: number | null;
+  thermal_strain_index: number | null;   // = the PSI value when heart rate was supplied, else null
+  psi: {
+    value: number; tc0: number; tc_t: number; hr0: number; hr_t: number;
+    source: string; note: string;
+  } | null;
   timeline: Timeline;
   tre_uncertainty: number;
   interventions: Interventions;

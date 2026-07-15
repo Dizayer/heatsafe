@@ -90,6 +90,8 @@ interface Form {
   // Interventions
   cooling: boolean; cooling_power_w: number;
   precooling: boolean;
+  // Optional heart rate (sport) → enables the real Moran PSI
+  useHR: boolean; hr_rest: number; hr_final: number;
   // Expert / measured inputs
   expertGlobe: boolean; tg_override: number;
   customClothing: boolean; icl_override: number; wbgt_addon_override: number;
@@ -131,6 +133,7 @@ const DEFAULT: Form = {
   customEffort: false, watts_custom: 900,
   useSchedule: false, segments: DEFAULT_SCHEDULE,
   cooling: false, cooling_power_w: 120, precooling: false,
+  useHR: false, hr_rest: 65, hr_final: 170,
   expertGlobe: false, tg_override: 35, customClothing: false, icl_override: 0.5, wbgt_addon_override: 1.0,
 };
 
@@ -197,6 +200,8 @@ export function AssessTool() {
         segments: useSched ? f.segments : undefined,
         cooling_power_w: f.cooling ? f.cooling_power_w : 0,
         precooling: f.precooling,
+        hr_rest: f.mode === 'sport' && f.useHR ? f.hr_rest : undefined,
+        hr_final: f.mode === 'sport' && f.useHR ? f.hr_final : undefined,
         tg_override: f.expertGlobe ? f.tg_override : undefined,
         icl_override: f.customClothing ? f.icl_override : undefined,
         wbgt_addon_override: f.customClothing ? f.wbgt_addon_override : undefined,
@@ -490,6 +495,14 @@ export function AssessTool() {
             {opts.clothing.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select></Field>
           <Field label="Heat acclimatization"><select value={form.acclimatation} onChange={(e) => set('acclimatation', e.target.value as Form['acclimatation'])}>
             <option value="non">Not acclimatized</option><option value="partial">Partially</option><option value="full">Fully acclimatized</option></select></Field>
+          {form.mode === 'sport' && (
+            <p style={{ fontSize: 11.5, color: 'var(--ink-3)', margin: '6px 0 0', lineHeight: 1.4 }}>
+              In sport mode this does not change the core-temperature curve (JOS-3 has no
+              acclimatization term) or the WBGT risk level (fixed federation thresholds). It only
+              adjusts the sustainable-effort / pace estimate — full acclimatization raises the
+              sweat-rate ceiling.
+            </p>
+          )}
         </Group>
 
         <Group title="Cooling interventions">
@@ -509,6 +522,29 @@ export function AssessTool() {
             active cooling removes heat continuously. Not validated per-athlete.
           </p>
         </Group>
+
+        {form.mode === 'sport' && (
+          <Group title="Heart rate → strain index (optional)">
+            <label className="chk" style={{ marginTop: 0 }}>
+              <input type="checkbox" checked={form.useHR} onChange={(e) => set('useHR', e.target.checked)} />
+              Enter heart rate to compute the Moran PSI
+            </label>
+            {form.useHR && (
+              <>
+                <Slider label="Resting HR (before)" v={form.hr_rest} min={35} max={110} step={1} unit="bpm" on={(v) => set('hr_rest', v)} />
+                <Slider label="End-exercise HR" v={form.hr_final} min={80} max={220} step={1} unit="bpm" on={(v) => set('hr_final', v)} />
+              </>
+            )}
+            <p style={{ fontSize: 11, color: 'var(--ink-3)', margin: '2px 0 0', lineHeight: 1.4 }}>
+              Optional. Enter your <b>resting</b> heart rate (measured calmly, before exercise) and your
+              heart rate at the <b>end</b> of exercise. HeatSafe then reports the genuine two-term{' '}
+              <b>Physiological Strain Index</b> (Moran et al. 1998): it combines your measured heart
+              rates with the model's predicted core temperature on a 0–10+ scale. Read it roughly as
+              1–3 low · 4–6 moderate · 7–8 high · 9+ very high strain. Without heart rate no strain index
+              is shown — PSI is undefined without its cardiovascular term.
+            </p>
+          </Group>
+        )}
 
         <details className="expert" onToggle={() => { /* no-op */ }}>
           <summary>Expert / measured inputs</summary>

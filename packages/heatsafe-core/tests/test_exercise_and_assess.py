@@ -5,35 +5,30 @@ import json
 import pytest
 
 from heatsafe.assess import ENVELOPE, MODES, assess
-from heatsafe.models.exercise import compute_exercise, sport_thermal_strain
-from heatsafe.models.psi import physiological_strain_index, thermal_strain_index
+from heatsafe.models.exercise import compute_exercise
+from heatsafe.models.psi import physiological_strain_index
 
 
 # --------------------------------------------------------------------------- PSI
-def test_tsi_zero_when_no_rise():
-    assert thermal_strain_index(37.0, 37.0) == 0.0
-    assert thermal_strain_index(37.0, 36.5) == 0.0
+def test_psi_is_the_two_term_moran_index():
+    # Moran (1998): PSI = 5·(Tc,t−Tc0)/(39.5−Tc0) + 5·(HR,t−HR0)/(180−HR0), floored at 0.
+    tc0, tct, hr0, hrt = 37.0, 38.5, 60.0, 150.0
+    expected = 5 * (tct - tc0) / (39.5 - tc0) + 5 * (hrt - hr0) / (180.0 - hr0)
+    assert physiological_strain_index(tc0, tct, hr0, hrt) == pytest.approx(expected)
 
 
-def test_tsi_monotonic_and_bounded():
-    a = thermal_strain_index(37.0, 38.0)
-    b = thermal_strain_index(37.0, 39.0)
-    assert 0.0 < a < b <= 10.0
+def test_psi_floored_at_zero_but_not_capped():
+    # No strain at/below baseline; and Moran's PSI is unbounded above (no [0,10] clamp).
+    assert physiological_strain_index(37.0, 36.5, 60, 55) == 0.0
+    hot = physiological_strain_index(37.0, 41.0, 60, 195)  # extreme case
+    assert hot > 10.0
 
 
-def test_tsi_reaches_ceiling_at_39_5():
-    assert thermal_strain_index(37.0, 39.5) == pytest.approx(10.0, abs=1e-6)
-
-
-def test_full_psi_uses_hr_term():
-    thermal_only = thermal_strain_index(37.0, 38.5)  # 0-10 rescale
-    full = physiological_strain_index(37.0, 38.5, 60, 150)
-    # full PSI includes cardio strain on top of the thermal half.  It is NOT clamped at 10
-    # (Moran's PSI is unbounded; D-08 removed the clamp), so we assert the floor and that the
-    # cardio term adds strain — not a false [0, 10] cap.
-    assert full > 0.0
-    assert thermal_only > 0.0
-    assert full > thermal_only  # the heart-rate term adds strain the thermal-only index lacks
+def test_psi_needs_both_terms():
+    # Adding cardiovascular strain (higher end HR) must raise PSI at the same core temp.
+    lo = physiological_strain_index(37.0, 38.5, 60, 120)
+    hi = physiological_strain_index(37.0, 38.5, 60, 170)
+    assert hi > lo
 
 
 # ---------------------------------------------------------------- sport engine
@@ -114,18 +109,28 @@ def test_sport_flags_on_thermal_DOSE_not_on_a_single_peak():
     assert sustained.minutes_above_warning >= sustained.minutes_above_danger
 
 
-def test_sport_thermal_strain_index_is_floored_but_not_capped():
-    # TSI has a floor at 0 (no strain when Tc <= baseline) but is deliberately NOT capped
-    # at 10: the sport thresholds are 39.5/40.0/40.5 C, so a clamp at 10 would saturate at
-    # the caution rung and report a 40.5 C athlete identically to a 39.5 C one.  A hot case
-    # must therefore be allowed to exceed 10.
-    r = compute_exercise(
-        m=400, ta=35, rh=50, va=1.0, tg=35, icl=0.3,
-        weight_kg=72, bsa=1.9, duration_min=60, acclimatation="non",
-        sex="male", age=28, height_cm=178,
-    )
-    tsi = sport_thermal_strain(r)
-    assert tsi > 10.0  # this case peaks above 39.5 C, so the (uncapped) index exceeds 10
+def test_psi_reported_only_with_heart_rate():
+    # Sport mode reports the real Moran PSI ONLY when both a resting and an end-exercise
+    # heart rate are supplied; without heart rate there is no strain index (the fabricated
+    # HR-free "TSI" was retired).
+    common = dict(mode="sport", activity="Running", intensity="moderate",
+                  ta=35, rh=55, va=1.5, duration_min=60, outdoor=False,
+                  weight_kg=72, height_cm=178, age=28, sex="male", acclimatation="non",
+                  clothing_key="minimal")
+    no_hr = assess(**common)
+    assert no_hr.thermal_strain_index is None
+    assert no_hr.psi is None
+
+    with_hr = assess(**common, hr_rest=65, hr_final=175)
+    assert with_hr.psi is not None
+    assert with_hr.thermal_strain_index == with_hr.psi["value"]
+    assert with_hr.psi["hr0"] == 65 and with_hr.psi["hr_t"] == 175
+    # Worker mode never reports a PSI (no heart-rate concept there).
+    worker = assess(mode="worker", activity="Heavy manual", intensity="moderate",
+                    ta=35, rh=55, va=0.5, duration_min=60, outdoor=False,
+                    weight_kg=75, height_cm=178, age=35, sex="male",
+                    acclimatation="non", clothing_key="standard", hr_rest=65, hr_final=175)
+    assert worker.psi is None
 
 
 def test_core_never_exceeds_ceiling():
@@ -171,10 +176,13 @@ def test_assess_all_modes_serializable(mode, activity, intensity):
     assert len(d["series"]["tre"]) == 45
     assert d["envelope"]["engine"]
     if mode == "sport":
-        assert d["thermal_strain_index"] is not None
+        # No heart rate supplied here, so no PSI is reported (that is the intended behaviour).
+        assert d["thermal_strain_index"] is None
+        assert d["psi"] is None
         assert d["envelope"]["status"] == "beta-screening"
     else:
         assert d["thermal_strain_index"] is None
+        assert d["psi"] is None
 
 
 def test_assess_rejects_unknown_mode():

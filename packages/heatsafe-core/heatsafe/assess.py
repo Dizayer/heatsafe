@@ -38,8 +38,8 @@ from .models.exercise import (
     WORK_EFFICIENCY,
     _DOSE_MIN_MINUTES,
     compute_exercise,
-    sport_thermal_strain,
 )
+from .models.psi import physiological_strain_index
 from .models.phs import (
     PHSResult,
     Segment,
@@ -148,7 +148,9 @@ class Assessment:
     envelope: dict
     # Integrated headline verdict: worst of environment / core-temp / dehydration.
     overall: dict = field(default_factory=dict)
-    thermal_strain_index: Optional[float] = None
+    thermal_strain_index: Optional[float] = None  # = the PSI value, or None (kept for the UI)
+    # Physiological Strain Index (Moran 1998) block, or None when no heart rate was supplied.
+    psi: Optional[dict] = None
     series: dict = field(default_factory=dict)
     # Heat-balance sustainable-effort ceiling (replaces the empirical pace heuristic).
     effort: dict = field(default_factory=dict)
@@ -302,6 +304,41 @@ def _phs_to_dict(phs: PHSResult) -> dict:
 # ---------------------------------------------------------------------------
 # Screening-grade post-engine adjustment layers (see module docstring / §9)
 # ---------------------------------------------------------------------------
+
+def _compute_psi(mode: str, phs: PHSResult, hr_rest, hr_final) -> Optional[dict]:
+    """The genuine Moran, Shitzer & Pandolf (1998) Physiological Strain Index, or None.
+
+    PSI = 5·(Tc,t − Tc,0)/(39.5 − Tc,0) + 5·(HR,t − HR,0)/(180 − HR,0)
+
+    HeatSafe PREDICTS core temperature but has no heart-rate model, so PSI can only be
+    formed when the user supplies both a resting (HR,0) and an end-exercise (HR,t) heart
+    rate.  Tc,0 is the model's resting core (baseline_tre) and Tc,t is its predicted peak.
+    Reported for sport mode only.  Returns a dict describing the value AND its inputs (so the
+    UI can show the user exactly what went in), or None when heart rate is absent/invalid.
+    """
+    if mode != "sport" or hr_rest is None or hr_final is None:
+        return None
+    try:
+        hr0 = float(hr_rest)
+        hrt = float(hr_final)
+    except (TypeError, ValueError):
+        return None
+    # Guard the denominators/inputs: resting HR must be below 180, and both plausible.
+    if not (25.0 <= hr0 < 180.0) or not (25.0 <= hrt <= 240.0):
+        return None
+    tc0 = phs.baseline_tre
+    tct = phs.tre_max
+    value = round(physiological_strain_index(tc0, tct, hr0, hrt), 1)
+    return {
+        "value": value,
+        "tc0": round(tc0, 2), "tc_t": round(tct, 2),
+        "hr0": round(hr0), "hr_t": round(hrt),
+        "source": "Moran, Shitzer & Pandolf (1998), DOI 10.1152/ajpregu.1998.275.1.R129",
+        "note": ("Combines your MEASURED resting and end-exercise heart rate with the model's "
+                 "PREDICTED core temperature. Scale 0–10 (higher = more strain); not capped "
+                 "above 10. Undefined without heart rate."),
+    }
+
 
 def _reeval_core(phs: PHSResult) -> None:
     """Recompute peak / final / threshold flags / ceiling from ``tre_series``.
@@ -552,6 +589,8 @@ def assess(
     segments: Optional[list[Segment]] = None,
     cooling_power_w: float = 0.0,
     precooling: bool = False,
+    hr_rest: Optional[float] = None,
+    hr_final: Optional[float] = None,
 ) -> Assessment:
     """Run a full HeatSafe assessment. See module docstring for modes and layers.
 
@@ -631,7 +670,6 @@ def assess(
             work_efficiency=eta, segments=segments, tr=tr_env,
             heat_sink_wm2=cooling_wm2,
         )
-        tsi = sport_thermal_strain(phs)
     else:
         phs = compute_phs(
             m=m_thermal, ta=ta, rh=rh, va=va, tg=tg, icl=icl,
@@ -639,13 +677,18 @@ def assess(
             acclimatation=acclimatation, mode=mode, segments=segments,
             sex=sex, age=age, tr=tr_env,
         )
-        tsi = None
 
     # --- Screening layers on the engine result -------------------------------
     if precooling:
         _apply_precooling(phs)
-        if tsi is not None:
-            tsi = sport_thermal_strain(phs)
+
+    # Physiological Strain Index (Moran, Shitzer & Pandolf 1998) — the REAL two-term index.
+    # Reported ONLY in sport mode and ONLY when the user supplies both a resting and an
+    # end-exercise heart rate; it combines those MEASURED heart rates with the model's
+    # PREDICTED core temperature.  Without heart rate no strain index is shown (the old
+    # coefficient-doubled thermal-only "TSI" was HeatSafe's own invention and is retired —
+    # PSI is undefined without its cardiovascular term).
+    psi = _compute_psi(mode, phs, hr_rest, hr_final)
 
     # Duration-limited exposure timeline (after cooling / pre-cooling).
     total_duration = sum(s.duration_min for s in segments) if segments else duration_min
@@ -717,7 +760,8 @@ def assess(
         recommendations=rec_dict,
         envelope=ENVELOPE[mode],
         overall=overall,
-        thermal_strain_index=tsi,
+        thermal_strain_index=(psi["value"] if psi else None),
+        psi=psi,
         effort=asdict(effort),
         timeline=timeline,
         tre_uncertainty=_TRE_UNCERTAINTY.get(mode, 0.4),
